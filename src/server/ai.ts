@@ -7,7 +7,7 @@ import type {
   SummaryRecord,
 } from '../shared/types';
 import { oversFromBalls } from '../shared/scoring';
-import type { Store } from './db';
+import type { DataStore } from './storage';
 import type { EventHub } from './hub';
 import type { LLMClient, LLMMessage } from './llm';
 
@@ -135,12 +135,12 @@ export function aggregateBowling(balls: BallEvent[], homeTeam: string, awayTeam:
   }));
 }
 
-export function buildFacts(store: Store, matchId: string, snapshotOverride?: MatchSnapshot): Facts | null {
-  const snapshot = snapshotOverride ?? store.getSnapshot(matchId);
-  const match = store.getMatchRow(matchId);
+export async function buildFacts(store: DataStore, matchId: string, snapshotOverride?: MatchSnapshot): Promise<Facts | null> {
+  const snapshot = snapshotOverride ?? (await store.getSnapshot(matchId));
+  const match = await store.getMatchRow(matchId);
   if (!snapshot || !match) return null;
 
-  const cycleBalls = store.getCycleBalls(matchId, snapshot.cycle);
+  const cycleBalls = await store.getCycleBalls(matchId, snapshot.cycle);
   const batting = aggregateBatting(cycleBalls, match.home_team, match.away_team);
   const bowling = aggregateBowling(cycleBalls, match.home_team, match.away_team);
   const topScorer = [...batting].sort((a, b) => b.runs - a.runs || a.balls - b.balls || a.name.localeCompare(b.name))[0] || null;
@@ -190,7 +190,7 @@ export function buildFacts(store: Store, matchId: string, snapshotOverride?: Mat
     bowlers: [...bowling].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs || a.name.localeCompare(b.name)),
     overSummaries: [...overMap.values()].sort((a, b) => a.innings - b.innings || a.over - b.over),
     latestBall: cycleBalls.length ? cycleBalls[cycleBalls.length - 1] : null,
-    leaderboard: store.getLeaderboard(matchId).slice(0, 5),
+    leaderboard: (await store.getLeaderboard(matchId)).slice(0, 5),
   };
 }
 
@@ -305,6 +305,39 @@ export function directAnswer(question: string, facts: Facts): string | null {
     return `The current run rate is ${score.runRate}.`;
   }
 
+  // Player-specific questions. Names come from stored aggregates, and numbers come from those aggregates only.
+  const namedBatter = facts.batters.find((p) => q.includes(p.name.toLowerCase()));
+  const namedBowler = facts.bowlers.find((p) => q.includes(p.name.toLowerCase()));
+  if (namedBatter && /\b(how many runs|runs did|runs has|runs scored|strike rate|how many sixes|how many fours|sixes did|fours did)\b/.test(q)) {
+    const p = namedBatter;
+    if (/\bstrike rate\b/.test(q)) return `${p.name} (${p.team}) has a strike rate of ${p.strikeRate} from ${p.balls} balls.`;
+    if (/\b(sixes?|fours?)\b/.test(q)) {
+      if (/\bsixes?\b/.test(q) && !/\bfours?\b/.test(q)) return `${p.name} (${p.team}) has hit ${p.sixes} six${p.sixes === 1 ? '' : 'es'}.`;
+      if (/\bfours?\b/.test(q) && !/\bsixes?\b/.test(q)) return `${p.name} (${p.team}) has hit ${p.fours} four${p.fours === 1 ? '' : 's'}.`;
+      return `${p.name} (${p.team}) has hit ${p.sixes} six${p.sixes === 1 ? '' : 'es'} and ${p.fours} four${p.fours === 1 ? '' : 's'}.`;
+    }
+    return `${p.name} (${p.team}) has ${p.runs} runs from ${p.balls} balls in this match.`;
+  }
+  if (namedBowler && /\b(how many wickets|wickets did|wickets has|economy|bowling figures|how did .* bowl|runs did .* concede)\b/.test(q)) {
+    const p = namedBowler;
+    if (/\beconomy\b/.test(q)) return `${p.name} (${p.team}) has an economy of ${p.economy} from ${p.overs} overs.`;
+    return `${p.name} (${p.team}) has taken ${p.wickets} wicket${p.wickets === 1 ? '' : 's'} for ${p.runs} runs from ${p.overs} overs.`;
+  }
+
+  // Over-specific questions. Fans say "over 5" for the fifth over; stored over numbers are 0-based.
+  const overAsk = q.match(/\b(?:in|of|for)\s+(?:the\s+)?(?:innings\s+([12])\s+)?over\s+(\d{1,3})\b/);
+  if (overAsk && /\bruns?\b/.test(q)) {
+    const inningsNo = overAsk[1] ? Number(overAsk[1]) : match.innings;
+    const overNo = Number(overAsk[2]) - 1;
+    if (overNo < 0) return 'No ball has been bowled yet.';
+    const summary = facts.overSummaries.find((o) => o.innings === inningsNo && o.over === overNo);
+    if (!summary) {
+      if (overNo + 1 > match.maxOvers) return REFUSAL;
+      return `Innings ${inningsNo}, over ${overNo + 1} has not been bowled yet.`;
+    }
+    return `Innings ${inningsNo}, over ${overNo + 1}: ${summary.runs} runs and ${summary.wickets} wicket${summary.wickets === 1 ? '' : 's'}.`;
+  }
+
   if (/\b(how many wickets|wickets fallen|how many runs|total runs)\b/.test(q) || /\b(score|scorecard)\b/.test(q)) {
     let text = `${match.battingTeam} are ${score.runs}/${score.wickets} after ${score.overs} overs. Current run rate is ${score.runRate}.`;
     if (score.equation) text += ` ${score.equation}.`;
@@ -382,7 +415,7 @@ export class AIService {
   scheduleCommentary(
     ball: BallEvent,
     context: { battingTeam: string; bowlingTeam: string; matchTitle: string },
-    store: Store,
+    store: DataStore,
     hub: EventHub,
   ): void {
     if (!this.llm.enabled || ball.commentarySource === 'llm') return;
@@ -420,7 +453,12 @@ export class AIService {
         const text = await this.llm.complete(messages, { maxTokens: 70, temperature: 0.65 });
         const line = oneLine(text.replace(/^["“]|["”]$/g, ''), 220);
         if (!line) return;
-        store.updateBallCommentary(ball.matchId, ball.seq, line, 'llm');
+        // The model may only use numbers that appear in this delivery's data.
+        if (!numbersAreGrounded(line, payload)) {
+          console.warn('[ai] commentary upgrade rejected: a number was not grounded in the delivery');
+          return;
+        }
+        await store.updateBallCommentary(ball.matchId, ball.seq, line, 'llm');
         hub.publish({
           type: 'commentary',
           matchId: ball.matchId,
@@ -434,10 +472,10 @@ export class AIService {
     });
   }
 
-  buildInstantSummary(matchId: string, cycle: number, innings: number, store: Store): SummaryRecord | null {
-    const match = store.getMatchRow(matchId);
+  async buildInstantSummary(matchId: string, cycle: number, innings: number, store: DataStore): Promise<SummaryRecord | null> {
+    const match = await store.getMatchRow(matchId);
     if (!match) return null;
-    const balls = store.getCycleBalls(matchId, cycle).filter((b) => b.innings === innings);
+    const balls = (await store.getCycleBalls(matchId, cycle)).filter((b) => b.innings === innings);
     const battingTeam = innings === 1 ? match.home_team : match.away_team;
     const bowlingTeam = innings === 1 ? match.away_team : match.home_team;
     const runs = balls.reduce((sum, b) => sum + b.runs, 0);
@@ -480,19 +518,18 @@ export class AIService {
   /**
    * Publishes a grounded instant summary immediately, then tries to upgrade it with the LLM.
    */
-  scheduleSummary(store: Store, hub: EventHub, matchId: string, cycle: number, innings: number): void {
-    const fallback = this.buildInstantSummary(matchId, cycle, innings, store);
+  async scheduleSummary(store: DataStore, hub: EventHub, matchId: string, cycle: number, innings: number): Promise<void> {
+    const fallback = await this.buildInstantSummary(matchId, cycle, innings, store);
     if (!fallback) return;
-    store.upsertSummary(fallback);
+    await store.upsertSummary(fallback);
     hub.publish({ type: 'summary', ...fallback });
     if (!this.llm.enabled) return;
 
     this.enqueue(async () => {
-      const facts = buildFacts(store, matchId);
-      // buildFacts describes the live state. For the innings that just ended, gather its facts directly.
-      const match = store.getMatchRow(matchId);
+      // The live facts describe the next innings. For the innings that just ended, gather its facts directly.
+      const match = await store.getMatchRow(matchId);
       if (!match) return;
-      const inningsBalls = store.getCycleBalls(matchId, cycle).filter((b) => b.innings === innings);
+      const inningsBalls = (await store.getCycleBalls(matchId, cycle)).filter((b) => b.innings === innings);
       const inningsFacts = {
         battingTeam: innings === 1 ? match.home_team : match.away_team,
         bowlingTeam: innings === 1 ? match.away_team : match.home_team,
@@ -537,7 +574,7 @@ export class AIService {
           source: 'llm',
           createdAt: new Date().toISOString(),
         };
-        store.upsertSummary(upgraded);
+        await store.upsertSummary(upgraded);
         hub.publish({ type: 'summary', ...upgraded });
       } catch (err) {
         console.warn('[ai] summary upgrade skipped:', err instanceof Error ? err.message : err);

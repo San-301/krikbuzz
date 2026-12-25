@@ -10,9 +10,10 @@ import type {
 } from '../shared/types';
 import { oversFromBalls, runRate as calcRunRate } from '../shared/scoring';
 import type { AIService } from './ai';
-import type { MatchRow, NewBall, Store } from './db';
+import type { MatchRow, NewBall } from './db';
 import type { DemoMatchSeed } from './demo';
 import type { EventHub } from './hub';
+import type { DataStore } from './storage';
 
 const MAX_WICKETS = 10;
 const BOWLER_COUNT = 5;
@@ -234,9 +235,10 @@ export class MatchSimulator {
   private auto: boolean;
   private readonly maxBowlerOvers: number;
   private lastSnapshot: MatchSnapshot | null = null;
+  private deliveryChain: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly store: Store,
+    private readonly store: DataStore,
     private readonly hub: EventHub,
     private readonly ai: AIService,
     options: { match: DemoMatchSeed; tickMs: number; leader: boolean; auto: boolean; rng?: () => number },
@@ -301,12 +303,12 @@ export class MatchSimulator {
    * The leader starts a new cycle on every process start, even after a crash.
    * Old balls stay in storage with lower sequence numbers, so replay never breaks.
    */
-  initialize(): void {
+  async initialize(): Promise<void> {
     if (!this.leader) return;
-    const cycle = this.store.getMaxCycle(this.match.id) + 1;
-    this.store.createCycle(this.match.id, cycle, new Date().toISOString());
-    this.state = this.makeInningsState(cycle, this.store.getMaxSeq(this.match.id), 1, null);
-    this.persistSnapshot(this.state);
+    const cycle = (await this.store.getMaxCycle(this.match.id)) + 1;
+    await this.store.createCycle(this.match.id, cycle, new Date().toISOString());
+    this.state = this.makeInningsState(cycle, await this.store.getMaxSeq(this.match.id), 1, null);
+    await this.persistSnapshot(this.state);
   }
 
   start(): void {
@@ -330,27 +332,32 @@ export class MatchSimulator {
   }
 
   private tick(): void {
-    try {
-      if (!this.state) return;
-      this.deliverNextBall();
-    } catch (err) {
+    if (!this.state) return;
+    void this.deliverNextBall().catch((err) => {
       console.error('[simulator] tick failed:', err);
-    }
+    });
   }
 
-  private startNextCycle(): void {
+  private async startNextCycle(): Promise<void> {
     if (!this.state) throw new Error('Simulator is not initialized');
     const cycle = this.state.cycle + 1;
     const lastSeq = this.state.lastSeq;
-    this.store.createCycle(this.match.id, cycle, new Date().toISOString());
+    await this.store.createCycle(this.match.id, cycle, new Date().toISOString());
     this.state = this.makeInningsState(cycle, lastSeq, 1, null);
   }
 
   /** Admin-only endpoint calls this. It delivers one ball immediately. */
-  deliverNow(): BallEvent {
+  async deliverNow(): Promise<BallEvent> {
     if (!this.leader) throw new Error('This instance is not the simulator leader');
     if (!this.state) throw new Error('Simulator is not initialized');
     return this.deliverNextBall();
+  }
+
+  /** All deliveries are serialized so timer and admin calls cannot use the same simulator state. */
+  private deliverNextBall(): Promise<BallEvent> {
+    const run = this.deliveryChain.then(() => this.deliverBallOnce());
+    this.deliveryChain = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   private swapStrike(s: SimState): void {
@@ -516,25 +523,25 @@ export class MatchSimulator {
     };
   }
 
-  private deliverNextBall(): BallEvent {
+  private async deliverBallOnce(): Promise<BallEvent> {
     if (!this.state) throw new Error('Simulator is not initialized');
-    if (this.state.phase === 'finished') this.startNextCycle();
+    if (this.state.phase === 'finished') await this.startNextCycle();
     const state = this.state!;
     const now = new Date().toISOString();
 
-    let computed!: ComputedDelivery;
-    let inserted: BallEvent | null = null;
-    let scored = 0;
+    const outcome = await this.store.transaction(async (tx) => {
+      // Lock the match_state row in PostgreSQL. A prediction request locks the same row,
+      // so an over can never be predicted after it starts or scored without the prediction.
+      await tx.getSnapshotForUpdate(this.match.id);
 
-    this.store.db.exec('BEGIN IMMEDIATE');
-    try {
       // Allocate the sequence inside the write transaction. Even if another writer moved the
       // sequence forward, this ball gets the next free number instead of retrying forever.
-      const nextSeq = this.store.getMaxSeq(this.match.id) + 1;
-      computed = this.computeDelivery(state, nextSeq);
-      inserted = this.store.insertBall(computed.ball);
+      const nextSeq = (await tx.getMaxSeq(this.match.id)) + 1;
+      const computed = this.computeDelivery(state, nextSeq);
+      const inserted = await tx.insertBall(computed.ball);
+      let scored = 0;
       if (computed.scoreMeta) {
-        scored = this.store.scoreOverPredictions(
+        scored = await tx.scoreOverPredictions(
           this.match.id,
           computed.scoreMeta.cycle,
           computed.scoreMeta.innings,
@@ -544,23 +551,16 @@ export class MatchSimulator {
         );
       }
       if (computed.result) {
-        this.store.finishCycle(this.match.id, computed.result.cycle, computed.result.result, now);
+        await tx.finishCycle(this.match.id, computed.result.cycle, computed.result.result, now);
       }
-      const snapshot = this.buildSnapshot(computed.nextState);
-      this.store.saveSnapshot(snapshot);
-      this.store.db.exec('COMMIT');
-      this.lastSnapshot = snapshot;
-    } catch (err) {
-      try {
-        this.store.db.exec('ROLLBACK');
-      } catch {
-        // ignore rollback failure
-      }
-      throw err;
-    }
+      const snapshot = await this.buildSnapshot(computed.nextState, tx);
+      await tx.saveSnapshot(snapshot);
+      return { computed, inserted, scored, snapshot };
+    });
 
+    const { computed, inserted: ball, scored, snapshot } = outcome;
+    this.lastSnapshot = snapshot;
     this.state = computed.nextState;
-    const ball = inserted!;
 
     // Live feed first. Everything else is secondary and never delays the ball.
     this.hub.publish(ball);
@@ -585,7 +585,11 @@ export class MatchSimulator {
     }
 
     if (computed.inningsEnded) {
-      this.ai.scheduleSummary(this.store, this.hub, this.match.id, computed.inningsEnded.cycle, computed.inningsEnded.innings);
+      try {
+        await this.ai.scheduleSummary(this.store, this.hub, this.match.id, computed.inningsEnded.cycle, computed.inningsEnded.innings);
+      } catch (err) {
+        console.warn('[simulator] summary failed:', err instanceof Error ? err.message : err);
+      }
     }
 
     const battingTeam = ball.innings === 1 ? this.match.homeTeam : this.match.awayTeam;
@@ -630,8 +634,7 @@ export class MatchSimulator {
     return score;
   }
 
-  private buildSnapshot(state: SimState): MatchSnapshot {
-    this.store.getMatchRow(this.match.id);
+  private async buildSnapshot(state: SimState, store: DataStore = this.store): Promise<MatchSnapshot> {
     const meta = this.matchMeta();
     const battingTeam = state.innings === 1 ? meta.homeTeam : meta.awayTeam;
     const bowlingTeam = state.innings === 1 ? meta.awayTeam : meta.homeTeam;
@@ -691,16 +694,16 @@ export class MatchSimulator {
       batters,
       bowler,
       thisOver: [...state.thisOver],
-      recentBalls: this.store.getRecentBalls(this.match.id, state.cycle, RECENT_BALLS_IN_SNAPSHOT),
+      recentBalls: await store.getRecentBalls(this.match.id, state.cycle, RECENT_BALLS_IN_SNAPSHOT),
       result: state.result,
       lastSeq: state.lastSeq,
       updatedAt: new Date().toISOString(),
     };
   }
 
-  private persistSnapshot(state: SimState): void {
-    const snapshot = this.buildSnapshot(state);
-    this.store.saveSnapshot(snapshot);
+  private async persistSnapshot(state: SimState): Promise<void> {
+    const snapshot = await this.buildSnapshot(state);
+    await this.store.saveSnapshot(snapshot);
     this.lastSnapshot = snapshot;
   }
 }

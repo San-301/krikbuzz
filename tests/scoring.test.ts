@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { oversFromBalls, predictionPoints, runRate, runsBucket } from '../src/shared/scoring';
+import { numbersAreGrounded } from '../src/server/ai';
 import { calculateResult, computePredictionTarget, instantCommentary } from '../src/server/simulator';
 
 describe('prediction scoring', () => {
@@ -82,5 +83,23 @@ describe('result and instant commentary', () => {
       score: { runs: 30, wickets: 1, overs: '2.3' },
     });
     expect(line).toBe('SIX! Aarav Mehta launches Dylan Brooks into the stands. India 30/1 after 2.3 overs.');
+  });
+});
+
+describe('AI number guard', () => {
+  const facts = {
+    score: { runs: 120, wickets: 3 },
+    overLine: 'India 120/3 after 14.2 overs',
+    top: { name: 'Aarav Mehta', runs: 54 },
+  };
+
+  it('accepts answers whose numbers all exist in stored facts', () => {
+    expect(numbersAreGrounded('India are 120/3 after 14.2 overs. Aarav Mehta has 54 runs.', facts)).toBe(true);
+  });
+
+  it('rejects an invented or derived number that is not in the facts', () => {
+    expect(numbersAreGrounded('India need 121 runs to win.', facts)).toBe(false);
+    expect(numbersAreGrounded('Aarav Mehta has 55 runs.', facts)).toBe(false);
+    expect(numbersAreGrounded('India are 120/3 after 14.2 overs.', facts)).toBe(true);
   });
 });

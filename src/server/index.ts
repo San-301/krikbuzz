@@ -8,6 +8,7 @@ async function main(): Promise<void> {
   console.log(`  API + WebSocket : http://${host}:${port}`);
   console.log(`  Health          : http://${host}:${port}/api/health`);
   console.log(`  AI provider     : ${ctx.ai.info().configured ? `${ctx.ai.info().provider} (${ctx.ai.info().model})` : 'instant grounded mode (no LLM key set)'}`);
+  console.log(`  Storage         : ${ctx.store.kind}${ctx.store.kind === 'postgres' ? ` (PostgreSQL schema: ${ctx.config.databaseSchema})` : ''}`);
   console.log(`  Event hub       : ${ctx.hub.kind}`);
   console.log(`  Simulator       : ${ctx.simulator.isLeader ? `demo match, one ball every ${ctx.config.simTickMs} ms` : 'disabled on this instance'}`);
   console.log('');
@@ -32,6 +33,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('[krikbuzz] failed to start:', err);
+  console.error('[krikbuzz] failed to start:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

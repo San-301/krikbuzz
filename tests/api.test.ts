@@ -1,18 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import WebSocket from 'ws';
-import { createKrikbuzz, type Krikbuzz } from '../src/server/app';
+import type { Krikbuzz } from '../src/server/app';
 import { predictionPoints, runsBucket } from '../src/shared/scoring';
 import type { BallEvent, MatchSnapshot } from '../src/shared/types';
+import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };
 
+let backend: TestBackend;
 let ctx: Krikbuzz;
 let baseUrl: string;
 let wsUrl: string;
-let tempDir: string;
 
 async function api(path: string, init: RequestInit = {}): Promise<{ status: number; body: any; headers: Headers }> {
   const response = await fetch(`${baseUrl}${path}`, init);
@@ -75,9 +73,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void
 }
 
 beforeAll(async () => {
-  tempDir = mkdtempSync(join(tmpdir(), 'krikbuzz-test-'));
-  ctx = await createKrikbuzz({
-    dbPath: join(tempDir, 'test.db'),
+  backend = await createTestBackend('krikbuzz-test-', {
     autoSimulator: false,
     simulatorLeader: true,
     seedAdmin: true,
@@ -88,14 +84,15 @@ beforeAll(async () => {
     adminName: 'Test Admin',
     jwtSecret: 'test-secret',
   });
+  ctx = backend.ctx;
+  console.log(`[tests] api.test storage: ${ctx.store.kind}`);
   const address = await ctx.listen(0, '127.0.0.1');
   baseUrl = `http://127.0.0.1:${address.port}`;
   wsUrl = `ws://127.0.0.1:${address.port}/ws`;
 });
 
 afterAll(async () => {
-  await ctx.close();
-  rmSync(tempDir, { recursive: true, force: true });
+  await backend.cleanup();
 });
 
 describe('health, auth and roles', () => {
@@ -304,6 +301,36 @@ describe('Ask the Match', () => {
     // A tie on runs is valid; the server breaks it by balls faced, so accept any tied leader.
     expect(topNames.some((name) => res.body.answer.includes(name))).toBe(true);
     expect(res.body.answer).toContain(String(maxRuns));
+    expect(res.body.source).toBe('data');
+
+    // A player-specific question must return that same stored run total.
+    const playerRes = await api('/api/matches/demo/ask', json(null, { question: `How many runs did ${topNames[0]} score?` }));
+    expect(playerRes.status).toBe(200);
+    expect(playerRes.body.answer).toContain(topNames[0]);
+    expect(playerRes.body.answer).toContain(String(maxRuns));
+    expect(playerRes.body.source).toBe('data');
+  });
+
+  it('answers an over-specific question from stored over summaries', async () => {
+    const allBalls = (await api('/api/matches/demo/balls?since=0')).body.balls as BallEvent[];
+    const current = await getMatch();
+    const firstBall = allBalls.find((b) => b.cycle === current.cycle);
+    expect(firstBall).toBeTruthy();
+    if (!firstBall) return;
+    const overBall = allBalls.find((b) => b.cycle === current.cycle && b.innings === firstBall.innings && b.over === firstBall.over);
+    expect(overBall).toBeTruthy();
+    const overRuns = allBalls
+      .filter((b) => b.cycle === current.cycle && b.innings === firstBall.innings && b.over === firstBall.over)
+      .reduce((sum, b) => sum + b.runs, 0);
+    const overWickets = allBalls
+      .filter((b) => b.cycle === current.cycle && b.innings === firstBall.innings && b.over === firstBall.over && b.isWicket)
+      .length;
+    const res = await api('/api/matches/demo/ask', json(null, {
+      question: `How many runs in innings ${firstBall.innings} over ${firstBall.over + 1}?`,
+    }));
+    expect(res.status).toBe(200);
+    expect(res.body.answer).toContain(`${overRuns} runs`);
+    expect(res.body.answer).toContain(`${overWickets} wicket`);
     expect(res.body.source).toBe('data');
   });
 

@@ -16,6 +16,9 @@ export interface AppConfig {
   nodeEnv: string;
   corsOrigin: string;
   dbPath: string;
+  /** When set, PostgreSQL is used instead of SQLite. */
+  databaseUrl: string | null;
+  databaseSchema: string;
   jwtSecret: string;
   adminEmail: string;
   adminPassword: string;
@@ -95,6 +98,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nodeEnv: env.NODE_ENV || 'development',
     corsOrigin: env.CORS_ORIGIN || '*',
     dbPath: env.DB_PATH || './data/krikbuzz.db',
+    databaseUrl: env.DATABASE_URL?.trim() || null,
+    databaseSchema: (env.PG_SCHEMA || 'public').trim(),
     jwtSecret: env.JWT_SECRET || 'krikbuzz-dev-secret-change-me',
     adminEmail: (env.ADMIN_EMAIL || 'admin@krikbuzz.dev').toLowerCase(),
     adminPassword: env.ADMIN_PASSWORD || 'admin123',

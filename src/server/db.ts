@@ -16,6 +16,7 @@ import type {
 } from '../shared/types';
 import { predictionPoints } from '../shared/scoring';
 import type { DemoMatchSeed } from './demo';
+import type { Awaitable, DataStore } from './storage';
 
 export interface UserRow {
   id: string;
@@ -36,6 +37,32 @@ export interface MatchRow {
   max_overs: number;
   status: string;
   created_at: string;
+}
+
+export interface CreateUserInput {
+  id: string;
+  email: string;
+  passwordHash: string;
+  name: string;
+  role: Role;
+  createdAt: string;
+}
+
+export interface InsertPredictionInput {
+  matchId: string;
+  cycle: number;
+  userId: string;
+  innings: number;
+  over: number;
+  bucket: Bucket;
+  createdAt: string;
+}
+
+export interface InsertChatInput {
+  matchId: string;
+  userId: string;
+  text: string;
+  createdAt: string;
 }
 
 export interface NewBall {
@@ -64,7 +91,7 @@ export interface NewBall {
   createdAt: string;
 }
 
-type BallRow = {
+export type BallRow = {
   id: number;
   match_id: string;
   cycle: number;
@@ -91,7 +118,7 @@ type BallRow = {
   created_at: string;
 };
 
-type PredictionRow = {
+export type PredictionRow = {
   id: number;
   match_id: string;
   cycle: number;
@@ -105,7 +132,7 @@ type PredictionRow = {
   created_at: string;
 };
 
-type SummaryRow = {
+export type SummaryRow = {
   match_id: string;
   cycle: number;
   innings: number;
@@ -116,7 +143,7 @@ type SummaryRow = {
   created_at: string;
 };
 
-type ChatRow = {
+export type ChatRow = {
   id: number;
   match_id: string;
   user_id: string;
@@ -125,7 +152,7 @@ type ChatRow = {
   created_at: string;
 };
 
-function ballFromRow(row: BallRow): BallEvent {
+export function ballFromRow(row: BallRow): BallEvent {
   const overs = `${Math.floor(row.legal_balls / 6)}.${row.legal_balls % 6}`;
   const rr = row.legal_balls > 0 ? Math.round(((row.score_runs * 6) / row.legal_balls) * 100) / 100 : 0;
   return {
@@ -161,7 +188,7 @@ function ballFromRow(row: BallRow): BallEvent {
   };
 }
 
-function predictionFromRow(row: PredictionRow): PredictionRecord {
+export function predictionFromRow(row: PredictionRow): PredictionRecord {
   return {
     id: row.id,
     matchId: row.match_id,
@@ -177,7 +204,7 @@ function predictionFromRow(row: PredictionRow): PredictionRecord {
   };
 }
 
-function summaryFromRow(row: SummaryRow): SummaryRecord {
+export function summaryFromRow(row: SummaryRow): SummaryRecord {
   let highlights: string[] = [];
   try {
     const parsed = JSON.parse(row.highlights);
@@ -207,7 +234,19 @@ export function userPublic(row: UserRow): UserPublic {
   return { id: row.id, email: row.email, name: row.name, role: row.role };
 }
 
-export class Store {
+export function chatFromRow(row: ChatRow): ChatMessage {
+  return {
+    id: row.id,
+    matchId: row.match_id,
+    userId: row.user_id,
+    userName: row.user_name,
+    text: row.text,
+    createdAt: row.created_at,
+  };
+}
+
+export class Store implements DataStore {
+  readonly kind = 'sqlite' as const;
   readonly db: DatabaseSyncType;
 
   constructor(dbPath: string) {
@@ -219,6 +258,23 @@ export class Store {
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.migrate();
+  }
+
+  /** Serializes a unit of work. SQLite takes the write lock up front. */
+  async transaction<T>(fn: (tx: DataStore) => Awaitable<T>): Promise<T> {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await fn(this);
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback failure
+      }
+      throw err;
+    }
   }
 
   private migrate(): void {
@@ -337,7 +393,7 @@ export class Store {
 
   // ---------- Users ----------
 
-  createUser(input: { id: string; email: string; passwordHash: string; name: string; role: Role; createdAt: string }): UserRow {
+  createUser(input: CreateUserInput): UserRow {
     this.db.prepare(
       'INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(input.id, input.email, input.passwordHash, input.name, input.role, input.createdAt);
@@ -467,15 +523,7 @@ export class Store {
 
   // ---------- Predictions ----------
 
-  insertPrediction(input: {
-    matchId: string;
-    cycle: number;
-    userId: string;
-    innings: number;
-    over: number;
-    bucket: Bucket;
-    createdAt: string;
-  }): PredictionRecord {
+  insertPrediction(input: InsertPredictionInput): PredictionRecord {
     const result = this.db.prepare(
       `INSERT INTO predictions (match_id, cycle, user_id, innings, over_no, bucket, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -558,7 +606,7 @@ export class Store {
 
   // ---------- Chat ----------
 
-  insertChat(input: { matchId: string; userId: string; text: string; createdAt: string }): ChatMessage {
+  insertChat(input: InsertChatInput): ChatMessage {
     const result = this.db.prepare(
       'INSERT INTO chat_messages (match_id, user_id, text, created_at) VALUES (?, ?, ?, ?)',
     ).run(input.matchId, input.userId, input.text, input.createdAt);
@@ -566,7 +614,7 @@ export class Store {
       `SELECT c.id, c.match_id, c.user_id, u.name AS user_name, c.text, c.created_at
        FROM chat_messages c JOIN users u ON u.id = c.user_id WHERE c.id = ?`,
     ).get(Number(result.lastInsertRowid)) as ChatRow;
-    return this.chatFromRow(row);
+    return chatFromRow(row);
   }
 
   listChat(matchId: string, limit = 60): ChatMessage[] {
@@ -576,18 +624,7 @@ export class Store {
        FROM chat_messages c JOIN users u ON u.id = c.user_id
        WHERE c.match_id = ? ORDER BY c.id DESC LIMIT ?`,
     ).all(matchId, safeLimit) as unknown as ChatRow[];
-    return rows.reverse().map((row) => this.chatFromRow(row));
-  }
-
-  private chatFromRow(row: ChatRow): ChatMessage {
-    return {
-      id: row.id,
-      matchId: row.match_id,
-      userId: row.user_id,
-      userName: row.user_name,
-      text: row.text,
-      createdAt: row.created_at,
-    };
+    return rows.reverse().map((row) => chatFromRow(row));
   }
 
   // ---------- Summaries ----------
@@ -644,5 +681,10 @@ export class Store {
     } catch {
       return null;
     }
+  }
+
+  /** SQLite's BEGIN IMMEDIATE already locks writers, so this is the same read. */
+  getSnapshotForUpdate(matchId: string): MatchSnapshot | null {
+    return this.getSnapshot(matchId);
   }
 }

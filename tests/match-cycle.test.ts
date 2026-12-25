@@ -1,14 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createKrikbuzz, type Krikbuzz } from '../src/server/app';
+import type { Krikbuzz } from '../src/server/app';
 import type { BallEvent, MatchSnapshot, SummaryRecord } from '../src/shared/types';
+import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };
+let backend: TestBackend;
 let ctx: Krikbuzz;
 let baseUrl: string;
-let tempDir: string;
 let adminToken: string;
 
 async function api(path: string, init: RequestInit = {}): Promise<{ status: number; body: any }> {
@@ -27,9 +25,7 @@ async function simulate(): Promise<BallEvent> {
 }
 
 beforeAll(async () => {
-  tempDir = mkdtempSync(join(tmpdir(), 'krikbuzz-cycle-'));
-  ctx = await createKrikbuzz({
-    dbPath: join(tempDir, 'cycle.db'),
+  backend = await createTestBackend('krikbuzz-cycle-', {
     autoSimulator: false,
     simulatorLeader: true,
     seedAdmin: true,
@@ -39,6 +35,8 @@ beforeAll(async () => {
     adminPassword: 'adminpass123',
     jwtSecret: 'cycle-secret',
   });
+  ctx = backend.ctx;
+  console.log(`[tests] match-cycle.test storage: ${ctx.store.kind}`);
   const address = await ctx.listen(0, '127.0.0.1');
   baseUrl = `http://127.0.0.1:${address.port}`;
   const login = await api('/api/auth/login', {
@@ -50,8 +48,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await ctx.close();
-  rmSync(tempDir, { recursive: true, force: true });
+  await backend.cleanup();
 });
 
 describe('full demo match cycle', () => {

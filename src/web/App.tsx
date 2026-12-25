@@ -490,6 +490,7 @@ export default function App() {
 
   return (
     <div id="top" className="app">
+      <a className="skip-link" href="#main-content">Skip to live match</a>
       <Header
         user={user}
         connection={connection}
@@ -500,7 +501,7 @@ export default function App() {
         onLogout={logout}
       />
 
-      <main className="container">
+      <main id="main-content" className="container" tabIndex={-1}>
         {offlineCachedAt && (
           <div className="offline-banner" role="status">
             <WifiOffIcon width={20} height={20} />

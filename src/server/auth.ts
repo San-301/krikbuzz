@@ -3,8 +3,9 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { Role, UserPublic } from '../shared/types';
-import { Store, userPublic } from './db';
+import { userPublic } from './db';
 import { HttpError } from './http';
+import type { DataStore } from './storage';
 
 export interface TokenPayload {
   sub: string;
@@ -35,30 +36,39 @@ function extractBearer(req: Request): string | null {
   return token.trim();
 }
 
-export function createRequireAuth(store: Store, secret: string) {
+export function createRequireAuth(store: DataStore, secret: string) {
   return function requireAuth(req: Request, _res: Response, next: NextFunction): void {
     const token = extractBearer(req);
     if (!token) {
       next(new HttpError(401, 'Sign in required', 'UNAUTHORIZED'));
       return;
     }
+    let userId: string;
     try {
       const payload = jwt.verify(token, secret) as jwt.JwtPayload & Partial<TokenPayload>;
       if (!payload.sub || typeof payload.sub !== 'string') {
         next(new HttpError(401, 'Invalid or expired token', 'UNAUTHORIZED'));
         return;
       }
-      const row = store.getUserById(payload.sub);
-      if (!row) {
-        next(new HttpError(401, 'Invalid or expired token', 'UNAUTHORIZED'));
-        return;
-      }
-      // Always read the role from storage. Never trust a role supplied by the client.
-      req.user = userPublic(row);
-      next();
+      userId = payload.sub;
     } catch {
       next(new HttpError(401, 'Invalid or expired token', 'UNAUTHORIZED'));
+      return;
     }
+    // Load the user on every request and always use the stored role, never a client claim.
+    void (async () => {
+      try {
+        const row = await store.getUserById(userId);
+        if (!row) {
+          next(new HttpError(401, 'Invalid or expired token', 'UNAUTHORIZED'));
+          return;
+        }
+        req.user = userPublic(row);
+        next();
+      } catch (err) {
+        next(err);
+      }
+    })();
   };
 }
 

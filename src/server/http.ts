@@ -40,9 +40,20 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
+  const dbCode = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: string }).code || '') : '';
   // SQLite unique constraint (e.g. a racing double prediction or signup).
-  if (typeof err === 'object' && err !== null && 'code' in err && String((err as { code?: string }).code).startsWith('ERR_SQLITE_CONSTRAINT')) {
+  if (dbCode.startsWith('ERR_SQLITE_CONSTRAINT')) {
     res.status(409).json({ error: 'This record already exists', code: 'CONFLICT' });
+    return;
+  }
+  // PostgreSQL unique_violation and foreign_key_violation.
+  if (dbCode === '23505' || dbCode === '23503') {
+    res.status(409).json({ error: 'This record already exists', code: 'CONFLICT' });
+    return;
+  }
+  // PostgreSQL check constraint or invalid input syntax.
+  if (dbCode === '23514' || dbCode === '22P02' || dbCode === '22001') {
+    res.status(400).json({ error: 'Invalid request data', code: 'VALIDATION_ERROR' });
     return;
   }
 

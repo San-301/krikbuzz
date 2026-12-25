@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { BUCKETS } from '../shared/types';
 import { AIService, buildFacts } from './ai';
 import { createRequireAuth, hashPassword, newUserId, requireAdmin, signToken, verifyPassword } from './auth';
-import { Store, userPublic } from './db';
+import { userPublic } from './db';
 import { DEMO_MATCH } from './demo';
 import { loadConfig, type AppConfig } from './env';
 import { asyncHandler, errorHandler, HttpError } from './http';
@@ -15,6 +15,7 @@ import { createHub, type EventHub } from './hub';
 import { LLMClient } from './llm';
 import { MemoryRateLimiter, RedisRateLimiter, type RateLimiter } from './rateLimit';
 import { fallbackSnapshot, MatchSimulator } from './simulator';
+import { createStore, type DataStore } from './storage';
 import { attachWebSocket, type WsAttachment } from './ws';
 
 const signupSchema = z.object({
@@ -65,7 +66,7 @@ export interface Krikbuzz {
   app: Express;
   server: Server;
   config: AppConfig;
-  store: Store;
+  store: DataStore;
   hub: EventHub;
   ai: AIService;
   simulator: MatchSimulator;
@@ -79,13 +80,13 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
   const { autoSimulator, simulatorLeader, seedAdmin = true, ...overrides } = options;
   const config: AppConfig = { ...base, ...overrides };
 
-  const store = new Store(config.dbPath);
-  store.ensureMatch(DEMO_MATCH);
+  const store = await createStore(config);
+  await store.ensureMatch(DEMO_MATCH);
 
   if (seedAdmin) {
-    const existing = store.getUserByEmail(config.adminEmail);
+    const existing = await store.getUserByEmail(config.adminEmail);
     if (!existing) {
-      store.createUser({
+      await store.createUser({
         id: newUserId(),
         email: config.adminEmail,
         passwordHash: await hashPassword(config.adminPassword),
@@ -94,7 +95,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
         createdAt: new Date().toISOString(),
       });
     } else if (existing.role !== 'admin') {
-      store.setUserRole(existing.id, 'admin');
+      await store.setUserRole(existing.id, 'admin');
     }
   }
 
@@ -108,7 +109,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
     leader: lead,
     auto,
   });
-  simulator.initialize();
+  await simulator.initialize();
 
   const rateLimiter: RateLimiter = hub.kind === 'redis' && hub.commandClient
     ? new RedisRateLimiter(hub.commandClient)
@@ -122,10 +123,10 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
   app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',').map((o) => o.trim()) }));
   app.use(express.json({ limit: '32kb' }));
 
-  const ensureMatchSnapshot = (matchId: string) => {
-    const row = store.getMatchRow(matchId);
+  const ensureMatchSnapshot = async (matchId: string) => {
+    const row = await store.getMatchRow(matchId);
     if (!row) throw new HttpError(404, 'Match not found', 'MATCH_NOT_FOUND');
-    const snapshot = store.getSnapshot(matchId) ?? fallbackSnapshot(row);
+    const snapshot = (await store.getSnapshot(matchId)) ?? fallbackSnapshot(row);
     return { row, snapshot };
   };
 
@@ -139,6 +140,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
     res.json({
       llm: ai.info(),
       realtime: { transport: 'websocket', hub: hub.kind },
+      storage: { engine: store.kind },
       simulator: { tickMs: config.simTickMs, leader: simulator.isLeader },
       buckets: BUCKETS,
       scoring: { exact: 10, adjacent: 3 },
@@ -149,10 +151,10 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
 
   app.post('/api/auth/signup', asyncHandler(async (req, res) => {
     const body = parseBody(signupSchema, req.body);
-    if (store.getUserByEmail(body.email)) {
+    if (await store.getUserByEmail(body.email)) {
       throw new HttpError(409, 'An account with this email already exists', 'EMAIL_TAKEN');
     }
-    const row = store.createUser({
+    const row = await store.createUser({
       id: newUserId(),
       email: body.email,
       passwordHash: await hashPassword(body.password),
@@ -167,7 +169,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
 
   app.post('/api/auth/login', asyncHandler(async (req, res) => {
     const body = parseBody(loginSchema, req.body);
-    const row = store.getUserByEmail(body.email);
+    const row = await store.getUserByEmail(body.email);
     const ok = row ? await verifyPassword(body.password, row.password_hash) : false;
     if (!row || !ok) throw new HttpError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
     const user = userPublic(row);
@@ -180,18 +182,21 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
 
   // ---------- Matches ----------
 
-  app.get('/api/matches', (_req, res) => {
-    const matches = store.listMatchRows().map((row) => store.getSnapshot(row.id) ?? fallbackSnapshot(row));
+  app.get('/api/matches', asyncHandler(async (_req, res) => {
+    const rows = await store.listMatchRows();
+    const matches = await Promise.all(
+      rows.map(async (row) => (await store.getSnapshot(row.id)) ?? fallbackSnapshot(row)),
+    );
     res.json({ matches });
-  });
+  }));
 
-  app.get('/api/matches/:id', (req, res) => {
-    const { snapshot } = ensureMatchSnapshot(req.params.id);
+  app.get('/api/matches/:id', asyncHandler(async (req, res) => {
+    const { snapshot } = await ensureMatchSnapshot(req.params.id);
     res.json({ match: snapshot });
-  });
+  }));
 
-  app.get('/api/matches/:id/balls', (req, res) => {
-    ensureMatchSnapshot(req.params.id);
+  app.get('/api/matches/:id/balls', asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
     let since = 0;
     if (req.query.since !== undefined) {
       const raw = Array.isArray(req.query.since) ? req.query.since[0] : req.query.since;
@@ -201,68 +206,76 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
       since = Number(raw);
       if (!Number.isSafeInteger(since)) throw new HttpError(400, 'since is too large', 'VALIDATION_ERROR');
     }
-    res.json({ balls: store.getBallsSince(req.params.id, since) });
-  });
+    res.json({ balls: await store.getBallsSince(req.params.id, since) });
+  }));
 
   // ---------- Predictions ----------
 
-  app.post('/api/matches/:id/predictions', requireAuth, (req, res) => {
-    const { snapshot } = ensureMatchSnapshot(req.params.id);
+  app.post('/api/matches/:id/predictions', requireAuth, asyncHandler(async (req, res) => {
     const body = parseBody(predictionSchema, req.body);
     const user = req.user!;
-    const target = snapshot.predictionTarget;
-    if (!target) {
-      throw new HttpError(409, 'Predictions are closed. Wait for the next over.', 'PREDICTIONS_CLOSED');
-    }
-    if (body.innings !== target.innings || body.over !== target.over) {
-      throw new HttpError(
-        409,
-        `This over is locked or not open. The open target is innings ${target.innings}, over ${target.over}.`,
-        'OVER_LOCKED',
-        { target },
-      );
-    }
-    const existing = store.getPrediction(req.params.id, snapshot.cycle, user.id, body.innings, body.over);
-    if (existing) {
-      throw new HttpError(409, 'You already predicted this over.', 'ALREADY_PREDICTED', { prediction: existing });
-    }
-    const prediction = store.insertPrediction({
-      matchId: req.params.id,
-      cycle: snapshot.cycle,
-      userId: user.id,
-      innings: body.innings,
-      over: body.over,
-      bucket: body.bucket,
-      createdAt: new Date().toISOString(),
-    });
-    res.status(201).json({ prediction, target });
-  });
+    const matchRow = await store.getMatchRow(req.params.id);
+    if (!matchRow) throw new HttpError(404, 'Match not found', 'MATCH_NOT_FOUND');
 
-  app.get('/api/matches/:id/predictions/me', requireAuth, (req, res) => {
-    const { snapshot } = ensureMatchSnapshot(req.params.id);
+    // Both this transaction and the simulator's ball transaction lock the match_state row.
+    // The open target is read under that lock, so a prediction cannot slip in after the over starts.
+    const result = await store.transaction(async (tx) => {
+      const snapshot = (await tx.getSnapshotForUpdate(req.params.id)) ?? fallbackSnapshot(matchRow);
+      const target = snapshot.predictionTarget;
+      if (!target) {
+        throw new HttpError(409, 'Predictions are closed. Wait for the next over.', 'PREDICTIONS_CLOSED');
+      }
+      if (body.innings !== target.innings || body.over !== target.over) {
+        throw new HttpError(
+          409,
+          `This over is locked or not open. The open target is innings ${target.innings}, over ${target.over}.`,
+          'OVER_LOCKED',
+          { target },
+        );
+      }
+      const existing = await tx.getPrediction(req.params.id, snapshot.cycle, user.id, body.innings, body.over);
+      if (existing) {
+        throw new HttpError(409, 'You already predicted this over.', 'ALREADY_PREDICTED', { prediction: existing });
+      }
+      const prediction = await tx.insertPrediction({
+        matchId: req.params.id,
+        cycle: snapshot.cycle,
+        userId: user.id,
+        innings: body.innings,
+        over: body.over,
+        bucket: body.bucket,
+        createdAt: new Date().toISOString(),
+      });
+      return { prediction, target };
+    });
+    res.status(201).json(result);
+  }));
+
+  app.get('/api/matches/:id/predictions/me', requireAuth, asyncHandler(async (req, res) => {
+    const { snapshot } = await ensureMatchSnapshot(req.params.id);
     res.json({
-      predictions: store.getMyPredictions(req.params.id, req.user!.id, snapshot.cycle),
+      predictions: await store.getMyPredictions(req.params.id, req.user!.id, snapshot.cycle),
       target: snapshot.predictionTarget,
       cycle: snapshot.cycle,
     });
-  });
+  }));
 
-  app.get('/api/matches/:id/leaderboard', (req, res) => {
-    const { snapshot } = ensureMatchSnapshot(req.params.id);
-    res.json({ leaderboard: store.getLeaderboard(req.params.id), cycle: snapshot.cycle });
-  });
+  app.get('/api/matches/:id/leaderboard', asyncHandler(async (req, res) => {
+    const { snapshot } = await ensureMatchSnapshot(req.params.id);
+    res.json({ leaderboard: await store.getLeaderboard(req.params.id), cycle: snapshot.cycle });
+  }));
 
   // ---------- Chat ----------
 
-  app.get('/api/matches/:id/chat', (req, res) => {
-    ensureMatchSnapshot(req.params.id);
+  app.get('/api/matches/:id/chat', asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
     const raw = Number(req.query.limit || 60);
     const limit = Number.isFinite(raw) ? raw : 60;
-    res.json({ messages: store.listChat(req.params.id, limit) });
-  });
+    res.json({ messages: await store.listChat(req.params.id, limit) });
+  }));
 
   app.post('/api/matches/:id/chat', requireAuth, asyncHandler(async (req, res) => {
-    ensureMatchSnapshot(req.params.id);
+    await ensureMatchSnapshot(req.params.id);
     const body = parseBody(chatSchema, req.body);
     const user = req.user!;
     const text = body.text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
@@ -286,7 +299,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
       });
     }
 
-    const message = store.insertChat({
+    const message = await store.insertChat({
       matchId: req.params.id,
       userId: user.id,
       text,
@@ -299,9 +312,9 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
   // ---------- Ask the Match ----------
 
   app.post('/api/matches/:id/ask', asyncHandler(async (req, res) => {
-    const { snapshot } = ensureMatchSnapshot(req.params.id);
+    const { snapshot } = await ensureMatchSnapshot(req.params.id);
     const body = parseBody(askSchema, req.body);
-    const facts = buildFacts(store, req.params.id, snapshot);
+    const facts = await buildFacts(store, req.params.id, snapshot);
     if (!facts) throw new HttpError(409, 'Match data is not ready yet', 'MATCH_NOT_READY');
     const result = await ai.answer(body.question, facts);
     res.json({ answer: result.answer, source: result.source });
@@ -309,8 +322,8 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
 
   // ---------- Admin simulation ----------
 
-  app.post('/api/matches/:id/simulate', requireAuth, requireAdmin, (req, res) => {
-    ensureMatchSnapshot(req.params.id);
+  app.post('/api/matches/:id/simulate', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
     const body = parseBody(simulateSchema, req.body);
     const action = body.action || 'ball';
 
@@ -328,19 +341,21 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
     }
     let ball;
     try {
-      ball = simulator.deliverNow();
+      ball = await simulator.deliverNow();
     } catch (err) {
       throw new HttpError(503, err instanceof Error ? err.message : 'Simulator unavailable', 'SIMULATOR_UNAVAILABLE');
     }
-    res.json({ ok: true, ball, match: store.getSnapshot(req.params.id) ?? fallbackSnapshot(store.getMatchRow(req.params.id)!) });
-  });
+    const row = await store.getMatchRow(req.params.id);
+    const match = (await store.getSnapshot(req.params.id)) ?? (row ? fallbackSnapshot(row) : null);
+    res.json({ ok: true, ball, match });
+  }));
 
   // ---------- AI summaries (bonus) ----------
 
-  app.get('/api/matches/:id/summary/latest', (req, res) => {
-    ensureMatchSnapshot(req.params.id);
-    res.json({ summary: store.getLatestSummary(req.params.id) });
-  });
+  app.get('/api/matches/:id/summary/latest', asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
+    res.json({ summary: await store.getLatestSummary(req.params.id) });
+  }));
 
   // ---------- API 404 and static web app ----------
 
@@ -394,7 +409,7 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
       server.close(() => resolveClose());
     });
     await hub.close();
-    store.close();
+    await store.close();
   };
 
   return { app, server, config, store, hub, ai, simulator, rateLimiter, listen, close };

@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { MatchEvent } from '../shared/types';
-import type { Store } from './db';
+import type { DataStore } from './storage';
 import type { EventHub } from './hub';
 
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
@@ -32,7 +32,7 @@ export interface WsAttachment {
   close: () => Promise<void>;
 }
 
-export function attachWebSocket(server: Server, store: Store, hub: EventHub): WsAttachment {
+export function attachWebSocket(server: Server, store: DataStore, hub: EventHub): WsAttachment {
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16 * 1024 });
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
@@ -58,21 +58,24 @@ export function attachWebSocket(server: Server, store: Store, hub: EventHub): Ws
       rejectUpgrade(socket, 400, 'since must be a non-negative integer');
       return;
     }
-    let row;
-    try {
-      row = store.getMatchRow(matchId);
-    } catch {
-      rejectUpgrade(socket, 500, 'Internal Server Error');
-      return;
-    }
-    if (!row) {
-      rejectUpgrade(socket, 404, 'Match not found');
-      return;
-    }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      onConnection(ws, matchId, since);
-    });
+    // Storage may be asynchronous (PostgreSQL), so validate the match before upgrading.
+    void (async () => {
+      try {
+        const row = await store.getMatchRow(matchId);
+        if (socket.destroyed) return;
+        if (!row) {
+          rejectUpgrade(socket, 404, 'Match not found');
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          onConnection(ws, matchId, since);
+        });
+      } catch (err) {
+        console.error('[ws] match lookup failed:', err);
+        rejectUpgrade(socket, 500, 'Internal Server Error');
+      }
+    })();
   };
 
   const onConnection = (ws: AliveSocket, matchId: string, since: number | null): void => {
@@ -85,9 +88,7 @@ export function attachWebSocket(server: Server, store: Store, hub: EventHub): Ws
     // This closes the race where a ball is stored between the replay query and the live subscription.
     let replaying = true;
     let closed = false;
-    // If a client sends a future "since", clamp it to the newest stored ball so live balls still flow.
-    const newestAtConnect = store.getMaxSeq(matchId);
-    let lastSentSeq = since === null ? 0 : Math.min(since, newestAtConnect);
+    let lastSentSeq = 0;
     const buffered: Array<{ event: MatchEvent; raw: string }> = [];
 
     const sendRaw = (raw: string): boolean => {
@@ -151,15 +152,21 @@ export function attachWebSocket(server: Server, store: Store, hub: EventHub): Ws
     void (async () => {
       try {
         await subscription!.ready;
-      } catch {
-        if (!closed) ws.close(1011, 'Realtime unavailable');
-        return;
-      }
-      if (closed || ws.readyState !== WebSocket.OPEN) return;
+        if (closed || ws.readyState !== WebSocket.OPEN) {
+          subscription?.unsubscribe();
+          return;
+        }
 
-      try {
+        // Read the newest stored sequence only to clamp a future "since". Live balls keep flowing.
+        const newestAtConnect = await store.getMaxSeq(matchId);
+        if (closed || ws.readyState !== WebSocket.OPEN) {
+          subscription?.unsubscribe();
+          return;
+        }
+        lastSentSeq = since === null ? 0 : Math.min(since, newestAtConnect);
+
         if (since !== null) {
-          const missed = store.getBallsSince(matchId, since);
+          const missed = await store.getBallsSince(matchId, since);
           for (const ball of missed) {
             if (closed || ws.readyState !== WebSocket.OPEN) return;
             if (ball.seq <= lastSentSeq) continue;
@@ -167,21 +174,20 @@ export function attachWebSocket(server: Server, store: Store, hub: EventHub): Ws
             lastSentSeq = ball.seq;
           }
         }
+
+        replaying = false;
+        const pending = buffered.splice(0, buffered.length);
+        for (const item of pending) {
+          if (closed || ws.readyState !== WebSocket.OPEN) return;
+          if (item.event.type === 'ball') {
+            if (item.event.seq <= lastSentSeq) continue;
+            lastSentSeq = item.event.seq;
+          }
+          sendRaw(item.raw);
+        }
       } catch (err) {
         console.error('[ws] replay failed:', err);
         if (!closed) ws.close(1011, 'Replay failed');
-        return;
-      }
-
-      replaying = false;
-      const pending = buffered.splice(0, buffered.length);
-      for (const item of pending) {
-        if (closed || ws.readyState !== WebSocket.OPEN) return;
-        if (item.event.type === 'ball') {
-          if (item.event.seq <= lastSentSeq) continue;
-          lastSentSeq = item.event.seq;
-        }
-        sendRaw(item.raw);
       }
     })();
   };
