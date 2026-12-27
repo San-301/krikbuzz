@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ResultDetailResponse } from '../shared/types';
+import type { BallEvent, ResultDetailResponse } from '../shared/types';
 import { api } from './api';
 import { SquadsBoard } from './MatchSquads';
 import { ScorecardPanel } from './ScorecardPanel';
@@ -16,6 +16,8 @@ export function ResultDetailPage({ matchId, cycle }: ResultDetailPageProps) {
   const [data, setData] = useState<ResultDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [balls, setBalls] = useState<BallEvent[]>([]);
+  const [ballIndex, setBallIndex] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +39,24 @@ export function ResultDetailPage({ matchId, cycle }: ResultDetailPageProps) {
       cancelled = true;
     };
   }, [matchId, cycle]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.cycleBalls(matchId, cycle)
+      .then((res) => {
+        if (cancelled) return;
+        setBalls(res.balls);
+        setBallIndex(res.balls.length ? res.balls.length - 1 : 0);
+      })
+      .catch(() => {
+        if (!cancelled) setBalls([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [matchId, cycle]);
+
+  const currentBall = balls.length ? balls[Math.min(ballIndex, balls.length - 1)] : null;
 
   return (
     <div className="page">
@@ -94,6 +114,60 @@ export function ResultDetailPage({ matchId, cycle }: ResultDetailPageProps) {
           </section>
 
           <ScorecardPanel scorecard={data.scorecard} title="Full scorecard" />
+
+          <section className="panel" aria-labelledby="replay-title">
+            <div className="panel-head">
+              <h2 id="replay-title" className="panel-title">Ball-by-ball replay</h2>
+              <span className="source-chip">{balls.length} deliveries</span>
+            </div>
+            {balls.length === 0 ? (
+              <p className="empty-copy">No stored deliveries for this cycle.</p>
+            ) : (
+              <>
+                <div className="replay-controls">
+                  <button
+                    type="button"
+                    className="button button-ghost button-sm"
+                    disabled={ballIndex <= 0}
+                    onClick={() => setBallIndex((i) => Math.max(0, i - 1))}
+                  >
+                    Prev
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={balls.length - 1}
+                    value={ballIndex}
+                    onChange={(e) => setBallIndex(Number(e.target.value))}
+                    aria-label="Delivery"
+                  />
+                  <button
+                    type="button"
+                    className="button button-ghost button-sm"
+                    disabled={ballIndex >= balls.length - 1}
+                    onClick={() => setBallIndex((i) => Math.min(balls.length - 1, i + 1))}
+                  >
+                    Next
+                  </button>
+                </div>
+                {currentBall && (
+                  <div className="replay-ball">
+                    <p className="replay-meta">
+                      Delivery {ballIndex + 1} of {balls.length} · Innings {currentBall.innings} · Over {currentBall.over + 1}.{currentBall.ball} · seq {currentBall.seq}
+                    </p>
+                    <p className="replay-score">
+                      {currentBall.scoreAfter.runs}/{currentBall.scoreAfter.wickets} · {currentBall.scoreAfter.overs} ov
+                    </p>
+                    <p className="replay-line">
+                      {currentBall.batter} vs {currentBall.bowler} · {currentBall.runs} run{currentBall.runs === 1 ? '' : 's'}
+                      {currentBall.isWicket ? ` · WICKET (${currentBall.wicketType})` : ''}
+                    </p>
+                    <p className="replay-commentary">{currentBall.commentary}</p>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
 
           {data.result.squads && (
             <section className="panel squads-panel" aria-labelledby="result-squads-title">

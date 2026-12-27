@@ -5173,3 +5173,19 @@ a.squad-player:hover {
     height: 38px;
   }
 }
+
+/* Replay controls */
+.replay-controls { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0; }
+.replay-controls input[type="range"] { flex: 1; }
+.replay-ball { margin-top: 0.5rem; }
+.replay-meta { font-size: 0.85rem; color: var(--muted, #666); }
+.replay-score { font-size: 1.1rem; font-weight: 600; margin: 0.25rem 0; }
+.replay-line { margin: 0.25rem 0; }
+.replay-commentary { font-style: italic; margin-top: 0.25rem; }
+
+/* Admin console */
+.admin-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.admin-table th, .admin-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--border, #ddd); text-align: left; }
+.admin-match-picker { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0 1rem; }
+.admin-chat-list { list-style: none; padding: 0; margin: 0; }
+.admin-chat-list li { padding: 0.35rem 0; border-bottom: 1px solid var(--border, #ddd); }

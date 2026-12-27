@@ -455,6 +455,10 @@ export class Store implements DataStore {
     this.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id);
   }
 
+  listUsers(): UserRow[] {
+    return this.db.prepare('SELECT * FROM users ORDER BY created_at ASC').all() as unknown as UserRow[];
+  }
+
   // ---------- Matches and cycles ----------
 
   ensureMatch(seed: DemoMatchSeed): void {
@@ -638,6 +642,11 @@ export class Store implements DataStore {
       scored: Number(row.scored),
       pending: Number(row.pending),
     }));
+  }
+
+  listPredictions(matchId: string): PredictionRecord[] {
+    const rows = this.db.prepare('SELECT * FROM predictions WHERE match_id = ? ORDER BY id DESC').all(matchId) as unknown as PredictionRow[];
+    return rows.map(predictionFromRow);
   }
 
   getMyPredictions(matchId: string, userId: string, cycle: number, limit = 12): PredictionRecord[] {

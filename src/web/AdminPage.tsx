@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MatchSnapshot, UpcomingFixture, UserPublic } from '../shared/types';
+import type { ChatMessage, MatchSnapshot, PredictionRecord, UpcomingFixture, UserPublic } from '../shared/types';
 import { api } from './api';
 import { handleNavClick } from './router';
 import { formatFullDate, formatTimeOfDay } from './utils';
@@ -20,6 +20,14 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [running, setRunning] = useState<Record<string, boolean>>({});
+  const [users, setUsers] = useState<UserPublic[]>([]);
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(matches[0]?.id ?? '');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [loadingChat, setLoadingChat] = useState(false);
+  const [loadingPredictions, setLoadingPredictions] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +45,55 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || user.role !== 'admin' || !token) return;
+    let cancelled = false;
+    setLoadingUsers(true);
+    api.adminUsers(token)
+      .then((res) => {
+        if (!cancelled) setUsers(res.users);
+      })
+      .catch(() => {
+        // Users list is optional.
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingUsers(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, token]);
+
+  useEffect(() => {
+    if (!user || user.role !== 'admin' || !token || !selectedMatchId) return;
+    let cancelled = false;
+    setLoadingChat(true);
+    setLoadingPredictions(true);
+    api.adminChat(selectedMatchId, token)
+      .then((res) => {
+        if (!cancelled) setChatMessages(res.messages);
+      })
+      .catch(() => {
+        if (!cancelled) setChatMessages([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChat(false);
+      });
+    api.adminPredictions(selectedMatchId, token)
+      .then((res) => {
+        if (!cancelled) setPredictions(res.predictions);
+      })
+      .catch(() => {
+        if (!cancelled) setPredictions([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPredictions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, token, selectedMatchId]);
 
   if (!user || user.role !== 'admin' || !token) {
     return (
@@ -85,6 +142,19 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
     }
   };
 
+  const resetCycle = async (match: MatchSnapshot) => {
+    if (resettingId) return;
+    setResettingId(match.id);
+    try {
+      await api.adminResetCycle(match.id, token);
+      onToast(`Started a new cycle for ${match.homeTeam} vs ${match.awayTeam}.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Reset failed.');
+    } finally {
+      setResettingId(null);
+    }
+  };
+
   return (
     <div className="page">
       <header className="page-head">
@@ -99,6 +169,7 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
           {matches.map((match) => {
             const isRunning = running[match.id] ?? true;
             const busy = busyId === match.id;
+            const resetting = resettingId === match.id;
             return (
               <article className="panel admin-card" key={match.id}>
                 <div className="panel-head">
@@ -131,6 +202,9 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
                       Resume
                     </button>
                   )}
+                  <button type="button" className="button button-ghost button-sm" disabled={resetting} onClick={() => void resetCycle(match)}>
+                    {resetting ? 'Resetting…' : 'Reset cycle'}
+                  </button>
                   <a
                     className="button button-ghost button-sm"
                     href={`/match/${encodeURIComponent(match.id)}`}
@@ -171,6 +245,87 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
           </ul>
         )}
         <p className="summary-note admin-note">Scheduled fixtures are read-only here. They start with the next server run.</p>
+      </section>
+
+      <section className="page-section" aria-label="Users">
+        <h2 className="series-heading">Users</h2>
+        {loadingUsers ? (
+          <div className="skeleton skeleton-panel" />
+        ) : users.length === 0 ? (
+          <p className="empty-copy">No users.</p>
+        ) : (
+          <div className="panel">
+            <table className="admin-table">
+              <thead>
+                <tr><th>Name</th><th>Email</th><th>Role</th></tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.name}</td>
+                    <td>{u.email}</td>
+                    <td>{u.role}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="page-section" aria-label="Match data">
+        <h2 className="series-heading">Match data</h2>
+        <label className="admin-match-picker">
+          <span>Match</span>
+          <select value={selectedMatchId} onChange={(e) => setSelectedMatchId(e.target.value)}>
+            {matches.map((m) => (
+              <option key={m.id} value={m.id}>{m.homeTeam} vs {m.awayTeam}</option>
+            ))}
+          </select>
+        </label>
+
+        <h3 className="series-heading">Chat</h3>
+        {loadingChat ? (
+          <div className="skeleton skeleton-panel" />
+        ) : chatMessages.length === 0 ? (
+          <p className="empty-copy">No chat messages.</p>
+        ) : (
+          <div className="panel">
+            <ul className="admin-chat-list">
+              {chatMessages.map((m) => (
+                <li key={m.id}>
+                  <strong>{m.userName}</strong>: {m.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <h3 className="series-heading">Predictions</h3>
+        {loadingPredictions ? (
+          <div className="skeleton skeleton-panel" />
+        ) : predictions.length === 0 ? (
+          <p className="empty-copy">No predictions.</p>
+        ) : (
+          <div className="panel">
+            <table className="admin-table">
+              <thead>
+                <tr><th>User</th><th>Innings</th><th>Over</th><th>Bucket</th><th>Points</th></tr>
+              </thead>
+              <tbody>
+                {predictions.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.userId}</td>
+                    <td>{p.innings}</td>
+                    <td>{p.over + 1}</td>
+                    <td>{p.bucket}</td>
+                    <td>{p.points}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

@@ -608,6 +608,48 @@ export async function createKrikbuzz(options: CreateOptions = {}): Promise<Krikb
     res.json({ ok: true, ball, match });
   }));
 
+  // ---------- Cycle balls (replay) ----------
+
+  app.get('/api/matches/:id/cycles/:cycle/balls', asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
+    const rawCycle = req.params.cycle;
+    if (!/^\d+$/.test(rawCycle)) throw new HttpError(400, 'cycle must be a non-negative integer', 'VALIDATION_ERROR');
+    const cycle = Number(rawCycle);
+    res.json({ balls: await store.getCycleBalls(req.params.id, cycle) });
+  }));
+
+  // ---------- Admin console ----------
+
+  app.get('/api/admin/users', requireAuth, requireAdmin, asyncHandler(async (_req, res) => {
+    const users = await store.listUsers();
+    res.json({ users: users.map(userPublic) });
+  }));
+
+  app.get('/api/admin/chat', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    const matchId = typeof req.query.matchId === 'string' ? req.query.matchId : '';
+    if (!matchId) throw new HttpError(400, 'matchId is required', 'VALIDATION_ERROR');
+    await ensureMatchSnapshot(matchId);
+    res.json({ messages: await store.listChat(matchId, 200) });
+  }));
+
+  app.get('/api/admin/predictions', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    const matchId = typeof req.query.matchId === 'string' ? req.query.matchId : '';
+    if (!matchId) throw new HttpError(400, 'matchId is required', 'VALIDATION_ERROR');
+    await ensureMatchSnapshot(matchId);
+    res.json({ predictions: await store.listPredictions(matchId) });
+  }));
+
+  app.post('/api/matches/:id/reset-cycle', requireAuth, requireAdmin, asyncHandler(async (req, res) => {
+    await ensureMatchSnapshot(req.params.id);
+    const target = simulators.get(req.params.id);
+    if (!target) throw new HttpError(404, 'No simulator runs for this match', 'SIMULATOR_NOT_FOUND');
+    if (!target.isLeader) throw new HttpError(409, 'The simulator runs on another instance.', 'SIMULATOR_REMOTE');
+    await target.resetCycle();
+    const row = await store.getMatchRow(req.params.id);
+    const match = row ? ((await store.getSnapshot(req.params.id)) ?? fallbackSnapshot(row)) : null;
+    res.json({ ok: true, match });
+  }));
+
   // ---------- Web Push wicket alerts ----------
 
   app.post('/api/push/subscribe', requireAuth, asyncHandler(async (req, res) => {

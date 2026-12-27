@@ -41,6 +41,7 @@ export interface DataStore {
   getUserByEmail(email: string): Awaitable<UserRow | undefined>;
   getUserById(id: string): Awaitable<UserRow | undefined>;
   setUserRole(id: string, role: Role): Awaitable<void>;
+  listUsers(): Awaitable<UserRow[]>;
 
   ensureMatch(seed: DemoMatchSeed): Awaitable<void>;
   getMatchRow(id: string): Awaitable<MatchRow | undefined>;
@@ -62,6 +63,7 @@ export interface DataStore {
   scoreOverPredictions(matchId: string, cycle: number, innings: number, over: number, actualRuns: number, scoredAt: string): Awaitable<number>;
   getLeaderboard(matchId: string): Awaitable<LeaderboardEntry[]>;
   getMyPredictions(matchId: string, userId: string, cycle: number, limit?: number): Awaitable<PredictionRecord[]>;
+  listPredictions(matchId: string): Awaitable<PredictionRecord[]>;
   getMyPicks(userId: string, limit?: number): Awaitable<MyPick[]>;
   listLeaderboardPicks(): Awaitable<LeaderboardPickRow[]>;
 

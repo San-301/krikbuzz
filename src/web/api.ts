@@ -159,6 +159,8 @@ export const api = {
 
   ballsSince: (id: string, since: number) =>
     request<{ balls: BallEvent[] }>(`/api/matches/${encodeURIComponent(id)}/balls?since=${since}`),
+  cycleBalls: (id: string, cycle: number) =>
+    request<{ balls: BallEvent[] }>(`/api/matches/${encodeURIComponent(id)}/cycles/${cycle}/balls`),
 
   leaderboard: (id: string) =>
     request<LeaderboardResponse>(`/api/matches/${encodeURIComponent(id)}/leaderboard`),
@@ -188,6 +190,18 @@ export const api = {
 
   latestSummary: (id: string) =>
     request<{ summary: SummaryRecord | null }>(`/api/matches/${encodeURIComponent(id)}/summary/latest`),
+
+  adminUsers: (token: string) =>
+    request<{ users: UserPublic[] }>('/api/admin/users', { token }),
+  adminChat: (matchId: string, token: string) =>
+    request<{ messages: ChatMessage[] }>(`/api/admin/chat?matchId=${encodeURIComponent(matchId)}`, { token }),
+  adminPredictions: (matchId: string, token: string) =>
+    request<{ predictions: PredictionRecord[] }>(`/api/admin/predictions?matchId=${encodeURIComponent(matchId)}`, { token }),
+  adminResetCycle: (matchId: string, token: string) =>
+    request<{ ok: true; match: MatchSnapshot | null }>(`/api/matches/${encodeURIComponent(matchId)}/reset-cycle`, {
+      method: 'POST',
+      token,
+    }),
 
   simulate: (id: string, token: string, action: 'ball' | 'start' | 'stop') =>
     request<{ ok: true; action?: string; auto?: boolean; match?: MatchSnapshot | null }>(

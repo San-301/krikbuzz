@@ -399,6 +399,26 @@ export class MatchSimulator {
     else this.stop();
   }
 
+  /** Admin-only: start a fresh cycle for this match without restarting the server. */
+  async resetCycle(): Promise<void> {
+    if (!this.leader) throw new Error('This instance is not the simulator leader');
+    if (!this.state) throw new Error('Simulator is not initialized');
+    this.stop();
+    const wasAuto = this.auto;
+    try {
+      const cycle = (await this.store.getMaxCycle(this.match.id)) + 1;
+      await this.store.createCycle(this.match.id, cycle, new Date().toISOString());
+      const baseSeq = await this.store.getMaxSeq(this.match.id);
+      const fresh = this.makeInningsState(cycle, baseSeq, 1, null);
+      const warmed = await this.warmUp(fresh, this.match.startBalls ?? 0);
+      this.state = warmed;
+      await this.persistSnapshot(warmed);
+    } finally {
+      this.auto = wasAuto;
+      if (wasAuto) this.start();
+    }
+  }
+
   private tick(): void {
     if (!this.state) return;
     void this.deliverNextBall().catch((err) => {

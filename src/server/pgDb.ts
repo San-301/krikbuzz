@@ -291,6 +291,10 @@ export class PgStore implements DataStore {
     await this.executor.query('UPDATE users SET role = $1 WHERE id = $2', [role, id]);
   }
 
+  async listUsers(): Promise<UserRow[]> {
+    return this.query<UserRow>('SELECT * FROM users ORDER BY created_at ASC');
+  }
+
   // ---------- Matches and cycles ----------
 
   async ensureMatch(seed: DemoMatchSeed): Promise<void> {
@@ -511,6 +515,14 @@ export class PgStore implements DataStore {
       scored: Number(row.scored),
       pending: Number(row.pending),
     }));
+  }
+
+  async listPredictions(matchId: string): Promise<PredictionRecord[]> {
+    const rows = await this.query<PredictionRow>(
+      'SELECT * FROM predictions WHERE match_id = $1 ORDER BY id DESC',
+      [matchId],
+    );
+    return rows.map(predictionFromRow);
   }
 
   async getMyPredictions(matchId: string, userId: string, cycle: number, limit = 12): Promise<PredictionRecord[]> {
