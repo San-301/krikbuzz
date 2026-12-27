@@ -315,7 +315,7 @@ export function AdminPage({ user, token, matches, onOpenAuth, onToast }: AdminPa
               <tbody>
                 {predictions.map((p) => (
                   <tr key={p.id}>
-                    <td>{p.userId}</td>
+                    <td>{users.find((u) => u.id === p.userId)?.name ?? p.userId}</td>
                     <td>{p.innings}</td>
                     <td>{p.over + 1}</td>
                     <td>{p.bucket}</td>
