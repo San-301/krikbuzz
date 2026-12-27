@@ -3706,6 +3706,11 @@ a {
     max-height: 70vh;
   }
 
+  .scorecard-scroll {
+    flex: none;
+    max-height: 70vh;
+  }
+
   .my-grid {
     grid-template-columns: minmax(0, 1fr);
   }
