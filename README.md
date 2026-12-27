@@ -44,7 +44,7 @@ Single-port production-style run:
 
 ```bash
 npm run build
-npm start        # tsx src/server/index.ts, serves dist/web + API + /ws on :4000
+npm start        # tsx backend/src/index.ts, serves dist/web + API + /ws on :4000
 # or: npm run start:prod   (node dist/server/index.js)
 ```
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { oversFromBalls, predictionPoints, runRate, runsBucket } from '../src/shared/scoring';
-import { numbersAreGrounded } from '../src/server/ai';
-import { calculateResult, computePredictionTarget, instantCommentary } from '../src/server/simulator';
+import { oversFromBalls, predictionPoints, runRate, runsBucket } from '../shared/scoring';
+import { numbersAreGrounded } from '../backend/src/ai';
+import { calculateResult, computePredictionTarget, instantCommentary } from '../backend/src/simulator';
 
 describe('prediction scoring', () => {
   it('maps over runs to buckets at the boundaries', () => {

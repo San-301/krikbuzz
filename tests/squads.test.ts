@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Krikbuzz } from '../src/server/app';
-import type { MatchSnapshot, MatchSquads, ResultRecord, UpcomingFixture } from '../src/shared/types';
+import type { Krikbuzz } from '../backend/src/app';
+import type { MatchSnapshot, MatchSquads, ResultRecord, UpcomingFixture } from '../shared/types';
 import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };

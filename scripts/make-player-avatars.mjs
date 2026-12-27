@@ -2,8 +2,8 @@
 // No external images or network calls are used.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EXTRA_SQUADS } from '../src/server/squadSeeds.ts';
-import { allStaffMembers, staffImagePath } from '../src/server/staffData.ts';
+import { EXTRA_SQUADS } from '../backend/src/squadSeeds.ts';
+import { allStaffMembers, staffImagePath } from '../backend/src/staffData.ts';
 
 const OUT = join(process.cwd(), 'public', 'players');
 mkdirSync(OUT, { recursive: true });

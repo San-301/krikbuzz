@@ -43,14 +43,14 @@ Single-process local mode replaces Redis with `LocalHub` and an in-memory rate l
 
 | Component | Main files | Responsibility |
 | --- | --- | --- |
-| Entry & wiring | `src/server/index.ts`, `app.ts` | Config, storage/hub/AI/push wiring, routes, error handling, static web build, graceful shutdown. |
-| Auth | `src/server/auth.ts` | bcrypt password hashes, 7-day JWT, DB-backed role lookup on every request, `requireAuth`, `requireAdmin`. |
+| Entry & wiring | `backend/src/index.ts`, `app.ts` | Config, storage/hub/AI/push wiring, routes, error handling, static web build, graceful shutdown. |
+| Auth | `backend/src/auth.ts` | bcrypt password hashes, 7-day JWT, DB-backed role lookup on every request, `requireAuth`, `requireAdmin`. |
 | Storage | `storage.ts`, `db.ts`, `pgDb.ts` | One async `DataStore` interface; SQLite and PostgreSQL implementations with identical schema. |
 | Match simulator | `simulator.ts`, `demo.ts` | Deterministic state machine for runs, extras, wickets, strikes, overs, innings, chase, cycle loop, snapshots, instant commentary. |
 | Realtime | `ws.ts`, `hub.ts` | Upgrade + validation, subscribe-before-replay buffering, heartbeat, slow-client cutoff, local/Redis fan-out. |
 | AI | `llm.ts`, `ai.ts`, `content.ts` | Grounded rules, FACTS JSON, numeric guard, async commentary/summary upgrades, moderation, previews/recaps. |
 | Rate limiting | `rateLimit.ts` | Memory sliding window or Redis sorted-set Lua window (5 accepted chat messages / 10 s / fan / match). |
-| Web client | `src/web/*` | React 18 SPA with router, live scoreboard, ball feed, predictions, leaderboard, chat, Ask, push bell, PWA cache, light/dark theme. |
+| Web client | `frontend/src/*` | React 18 SPA with router, live scoreboard, ball feed, predictions, leaderboard, chat, Ask, push bell, PWA cache, light/dark theme. |
 | Curated content | `cricketData.ts`, `teamsData.ts`, `squadsData.ts`, `teamXi.ts`, `squadProfiles.ts`, `staffData.ts`, `scorecard.ts`, `playerOfTheMatch.ts` | 28 teams, 97 players, rankings, squads and staff, scorecard and Player of the Match calculation. |
 | Ops scripts | `scripts/*` | Contract check, 50-client fan-out check, DB check, Redis cluster check, LLM verify, PostgreSQL setup, push key generation. |
 
@@ -72,7 +72,7 @@ Why `seq` never goes backwards: it is allocated from the stored maximum inside t
 
 ## Data model
 
-Defined in `src/server/db.ts` (SQLite) and `src/server/pgDb.ts` (PostgreSQL). PostgreSQL uses identity columns and foreign keys for user-owned rows; both enforce the same unique and check constraints.
+Defined in `backend/src/db.ts` (SQLite) and `backend/src/pgDb.ts` (PostgreSQL). PostgreSQL uses identity columns and foreign keys for user-owned rows; both enforce the same unique and check constraints.
 
 | Table | Key columns and constraints | Purpose |
 | --- | --- | --- |

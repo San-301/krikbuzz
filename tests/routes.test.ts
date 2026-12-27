@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRoute, routePath, type Route } from '../src/web/router';
+import { parseRoute, routePath, type Route } from '../frontend/src/router';
 
 describe('web routes', () => {
   it('maps every page path to its route', () => {

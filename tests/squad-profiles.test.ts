@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Krikbuzz } from '../src/server/app';
-import type { MatchSquads, PlayerProfile, PlayerSummary, TeamDetail } from '../src/shared/types';
-import { TEAM_XI } from '../src/server/teamXi';
+import type { Krikbuzz } from '../backend/src/app';
+import type { MatchSquads, PlayerProfile, PlayerSummary, TeamDetail } from '../shared/types';
+import { TEAM_XI } from '../backend/src/teamXi';
 import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };

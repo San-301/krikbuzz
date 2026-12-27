@@ -6,9 +6,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createKrikbuzz } from '../src/server/app';
-import { LLMClient } from '../src/server/llm';
-import type { BallEvent, MatchEvent } from '../src/shared/types';
+import { createKrikbuzz } from '../backend/src/app';
+import { LLMClient } from '../backend/src/llm';
+import type { BallEvent, MatchEvent } from '../shared/types';
 
 const results: Array<{ name: string; ok: boolean; detail: string }> = [];
 function record(name: string, ok: boolean, detail: string): void {

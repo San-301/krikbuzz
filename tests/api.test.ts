@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import type { Krikbuzz } from '../src/server/app';
-import { predictionPoints, runsBucket } from '../src/shared/scoring';
-import type { BallEvent, MatchSnapshot } from '../src/shared/types';
+import type { Krikbuzz } from '../backend/src/app';
+import { predictionPoints, runsBucket } from '../shared/scoring';
+import type { BallEvent, MatchSnapshot } from '../shared/types';
 import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };

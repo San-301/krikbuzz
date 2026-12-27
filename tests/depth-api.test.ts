@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Krikbuzz } from '../src/server/app';
-import { computeGlobalLeaderboard } from '../src/server/globalBoard';
+import type { Krikbuzz } from '../backend/src/app';
+import { computeGlobalLeaderboard } from '../backend/src/globalBoard';
 import type {
   MatchSnapshot,
   MySummaryResponse,
@@ -9,7 +9,7 @@ import type {
   ScorecardData,
   UpcomingFixture,
   UpcomingPreview,
-} from '../src/shared/types';
+} from '../shared/types';
 import { createTestBackend, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };

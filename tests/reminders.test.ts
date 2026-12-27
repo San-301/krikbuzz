@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { UPCOMING_FIXTURES } from '../src/server/demo';
-import { buildReminderPayload } from '../src/server/push';
-import { dueFixtureReminders, REMINDER_LEAD_MINUTES } from '../src/server/reminders';
-import type { UpcomingFixture } from '../src/shared/types';
+import { UPCOMING_FIXTURES } from '../backend/src/demo';
+import { buildReminderPayload } from '../backend/src/push';
+import { dueFixtureReminders, REMINDER_LEAD_MINUTES } from '../backend/src/reminders';
+import type { UpcomingFixture } from '../shared/types';
 
 const NOW = Date.parse('2026-12-26T12:00:00.000Z');
 const base = UPCOMING_FIXTURES[0];

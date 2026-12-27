@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Krikbuzz } from '../src/server/app';
-import type { MatchSnapshot, ResultRecord, SeriesSummary, UpcomingFixture } from '../src/shared/types';
+import type { Krikbuzz } from '../backend/src/app';
+import type { MatchSnapshot, ResultRecord, SeriesSummary, UpcomingFixture } from '../shared/types';
 import { createTestBackend, createTestStorage, type TestBackend } from './helpers';
 
 const NO_LLM = { provider: 'none' as const, apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 };

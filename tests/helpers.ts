@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createKrikbuzz, type CreateOptions, type Krikbuzz } from '../src/server/app';
-import { dropPgSchema } from '../src/server/pgDb';
+import { createKrikbuzz, type CreateOptions, type Krikbuzz } from '../backend/src/app';
+import { dropPgSchema } from '../backend/src/pgDb';
 
 export interface TestBackend {
   ctx: Krikbuzz;

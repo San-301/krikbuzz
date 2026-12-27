@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LLMClient } from '../src/server/llm';
+import { LLMClient } from '../backend/src/llm';
 
 function config(apiKey: string, provider: 'groq' | 'gemini' | 'none' = 'groq') {
   return {

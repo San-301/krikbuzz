@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followsMatch, parseFollowedMatches } from '../src/shared/alerts';
+import { followsMatch, parseFollowedMatches } from '../shared/alerts';
 
 describe('per-match push alert selection', () => {
   it('parses a stored match list', () => {
