@@ -124,9 +124,9 @@ Render Web Starter ($7/month) + Render Postgres Starter ($6/month) + Render Key 
 ## Suggested 3-line submission description (within 600 characters)
 
 ```text
-Krikbuzz Live is a mobile-first real-time cricket match centre with an always-live demo match, sub-second WebSocket ball fan-out, reconnect replay via `since`, over predictions with a live leaderboard, moderated fan chat, grounded "Ask the Match" AI, innings summaries, web push wicket alerts and an offline-capable PWA.
-It is built with React + Vite on the client and Node.js + TypeScript + Express + native `ws` on the server, using PostgreSQL (Neon) for durable data, optional Redis pub/sub for scale-out and an OpenAI-compatible LLM adapter (Groq) with deterministic grounded fallbacks.
-Next I would add snapshot deltas in the ball broadcast, Redis-cached hot state and PgBouncer/batched scoring for 100k concurrent fans, plus a Redis leader lease for multi-host simulators.
+Krikbuzz Live is a mobile-first real-time cricket match centre with an always-live demo match, sub-second WebSocket fan-out, reconnect replay via since, over predictions and a live leaderboard, moderated chat, grounded Ask the Match AI, innings summaries, wicket push alerts and an offline PWA.
+Built with React + Vite, Node + TypeScript + Express, native WebSocket, PostgreSQL (Neon), Redis pub/sub and a guarded Groq LLM adapter with deterministic fallbacks.
+Next: broadcast snapshot deltas, cache hot state in Redis, batch scoring, PgBouncer and a Redis leader lease for multi-host simulators.
 ```
 
 ## Before submitting (screenshot checklist)
