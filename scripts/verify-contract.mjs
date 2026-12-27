@@ -132,7 +132,9 @@ async function main() {
   check('POST /simulate without token -> 401', anonSim.status === 401, `HTTP ${anonSim.status}`);
   const fanSim = await request('/api/matches/demo/simulate', { method: 'POST', token: fanToken, body: {} });
   check('POST /simulate as fan -> 403', fanSim.status === 403, `HTTP ${fanSim.status}`);
-  if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+  if (process.env.SKIP_ADMIN === '1') {
+    console.log('SKIP  admin simulate success check: SKIP_ADMIN=1 (run without it and with ADMIN_PASSWORD for the full check)');
+  } else if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
     const adminLogin = await request('/api/auth/login', { method: 'POST', body: { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD } });
     const adminToken = adminLogin.body?.token;
     if (adminLogin.status === 200 && adminToken) {

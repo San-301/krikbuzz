@@ -41,6 +41,8 @@ Against the deployed URL (use the admin credentials you set on Render so the adm
 ADMIN_EMAIL=admin@krikbuzz.dev ADMIN_PASSWORD='YOUR_DEPLOYED_ADMIN_PASSWORD' npm run verify:contract -- https://YOUR-APP.onrender.com
 ```
 
+If you do not have the deployed admin password handy, prefix the command with `SKIP_ADMIN=1` to skip only the admin-success check (the 401/403 role checks still run). Run the full command with `ADMIN_PASSWORD` for the complete check.
+
 The script checks:
 
 - `GET /api/health` -> `{status:"ok"}` and `GET /api/meta`;
