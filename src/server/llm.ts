@@ -70,7 +70,8 @@ export class LLMClient {
     const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${this.config.apiKey}`,
+      // Hosting dashboards can keep a trailing newline; send the same trimmed key we validate.
+      Authorization: `Bearer ${this.config.apiKey.trim()}`,
     };
     if (this.config.provider === 'openrouter') {
       headers['HTTP-Referer'] = 'https://krikbuzz.live';
@@ -118,7 +119,7 @@ export class LLMClient {
     const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const userText = messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n\n');
     const base = this.config.baseUrl.replace(/\/+$/, '');
-    const url = `${base}/models/${encodeURIComponent(this.config.model)}:generateContent?key=${encodeURIComponent(this.config.apiKey)}`;
+    const url = `${base}/models/${encodeURIComponent(this.config.model)}:generateContent?key=${encodeURIComponent(this.config.apiKey.trim())}`;
     const response = await this.providerFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -84,7 +84,7 @@ PostgreSQL 14 or newer is recommended. On Windows, `psql` is often at `C:\Progra
 
 When `DATABASE_URL` is set, PostgreSQL is the only store. When it is unset, the app uses SQLite at `DB_PATH`. The API, simulator and WebSocket logic are the same for both.
 
-**Verified on 27 December 2026:** the full suite (66 tests, 13 files) passes on both SQLite (3.50 s) and local PostgreSQL (5.67 s, `TEST_DATABASE_URL` pointing at `krikbuzz_test`; each file uses a temporary schema). The built server was also started against a fresh temporary PostgreSQL schema and a fresh SQLite file: `npm run verify:contract` passed every check on both, `npm run db:check` passed on both, and the 50-client fan-out check finished in 4 ms locally (limit 1000 ms). See [VERIFY.md](VERIFY.md) for the manual steps and logs.
+**Verified on 27 December 2026:** the full suite (67 tests, 13 files) passes on both SQLite (9.37 s) and local PostgreSQL (12.27 s, `TEST_DATABASE_URL` pointing at `krikbuzz_test`; each file uses a temporary schema). The built server was also started against a fresh temporary PostgreSQL schema and a fresh SQLite file: `npm run verify:contract` passed every check on both, `npm run db:check` passed on both, and the 50-client fan-out check finished in 4 ms locally (limit 1000 ms). See [VERIFY.md](VERIFY.md) for the manual steps and logs.
 
 ### Seeded admin
 
@@ -329,7 +329,7 @@ When an innings ends, an instant summary with exactly three data highlights is s
 
 **AI used while building this project**
 
-- An AI coding assistant (Freebuff / Buffy) was used for code generation, refactoring, code audits, tests and documentation, working under the developer's decisions and review. All changes were checked locally with typecheck, 66 tests on SQLite and PostgreSQL, build, contract/fan-out/database scripts and browser preview. No secrets were shared: `.env` values were not printed and the assistant was not given provider keys.
+- An AI coding assistant (Freebuff / Buffy) was used for code generation, refactoring, code audits, tests and documentation, working under the developer's decisions and review. All changes were checked locally with typecheck, 67 tests on SQLite and PostgreSQL, build, contract/fan-out/database scripts and browser preview. No secrets were shared in chat: the Groq key stayed in local `.env` and was used only by the verification scripts through environment variables, and no `.env` value was printed or committed.
 
 ---
 
@@ -405,7 +405,7 @@ Ordered by when it hurts:
 ## Tests
 
 ```bash
-npm test          # 66 tests, 13 files (SQLite fallback)
+npm test          # 67 tests, 13 files (SQLite fallback)
 npm run typecheck # server + web TypeScript
 npm run build     # Vite web build + tsup server build
 

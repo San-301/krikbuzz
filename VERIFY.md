@@ -6,7 +6,7 @@ Use this checklist to verify the local build, the deployed URL, and the database
 
 ```bash
 npm run typecheck          # server + web TypeScript
-npm test                   # 66 tests, 13 files on SQLite (default)
+npm test                   # 67 tests, 13 files on SQLite (default)
 npm run build              # Vite web + tsup server build
 ```
 
@@ -16,7 +16,7 @@ PostgreSQL contract suite (uses `krikbuzz_test`, creates and drops one temporary
 TEST_DATABASE_URL=$(node -e "require('dotenv').config();process.stdout.write(process.env.DATABASE_URL.replace(/\/[^/]*$/,'/krikbuzz_test'))") npm test
 ```
 
-Expected on 27 December 2026: 13 files, 66 tests passed on both SQLite (about 3.5 s) and PostgreSQL (about 5.7 s), no type errors, build succeeds.
+Expected on 27 December 2026: 13 files, 67 tests passed on both SQLite (9.37 s) and PostgreSQL (12.27 s), no type errors, build succeeds.
 
 Start a fresh built server on SQLite (use a temp DB to avoid touching `data/krikbuzz.db`):
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LLMClient } from '../src/server/llm';
 
 function config(apiKey: string, provider: 'groq' | 'gemini' | 'none' = 'groq') {
@@ -27,4 +27,20 @@ describe('LLM configuration', () => {
     });
     expect(new LLMClient({ ...config('AIza-example-key'), provider: 'gemini' }).enabled).toBe(true);
   });
+
+  it('sends the trimmed key when the host value has whitespace', async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ choices: [{ message: { content: 'OK' } }] }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new LLMClient(config('  gsk_hosted_key_1234567890\n'));
+    await expect(client.complete([{ role: 'user', content: 'ping' }])).resolves.toBe('OK');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer gsk_hosted_key_1234567890');
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
