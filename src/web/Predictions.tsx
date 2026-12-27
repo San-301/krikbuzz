@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Bucket, MatchSnapshot, PredictionRecord, UserPublic } from '../shared/types';
 import { api, ApiError } from './api';
-import { CheckIcon, LockIcon, PredictIcon } from './icons';
+import { CheckIcon, LockIcon } from './icons';
 
 const BUCKET_OPTIONS: Array<{ bucket: Bucket; range: string; hint: string }> = [
   { bucket: '0-5', range: '0–5 runs', hint: 'Tight over' },
@@ -78,11 +78,7 @@ export function Predictions({ match, user, token, myPredictions, onOpenAuth, onS
   return (
     <section className="panel predict-panel" aria-labelledby="predict-title">
       <div className="panel-head">
-        <div>
-          <span className="eyebrow">Call the over</span>
-          <h2 id="predict-title" className="panel-title">Predictions</h2>
-        </div>
-        <span className="panel-icon" aria-hidden="true"><PredictIcon width={20} height={20} /></span>
+        <h2 id="predict-title" className="panel-title">Predictions</h2>
       </div>
 
       {!target ? (

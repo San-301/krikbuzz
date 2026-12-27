@@ -7,8 +7,10 @@ import type {
   Bucket,
   ChatMessage,
   LeaderboardEntry,
+  LeaderboardPickRow,
   MatchResult,
   MatchSnapshot,
+  MyPick,
   PredictionRecord,
   Role,
   SummaryRecord,
@@ -63,6 +65,25 @@ export interface InsertChatInput {
   userId: string;
   text: string;
   createdAt: string;
+}
+
+export interface InsertPushSubscriptionInput {
+  endpoint: string;
+  userId: string;
+  p256dh: string;
+  auth: string;
+  /** Matches this browser follows. Stored as a JSON array string. */
+  matchIds: string[];
+  createdAt: string;
+}
+
+export interface PushSubscriptionRow {
+  endpoint: string;
+  user_id: string;
+  p256dh: string;
+  auth: string;
+  match_ids: string;
+  created_at: string;
 }
 
 export interface NewBall {
@@ -142,6 +163,13 @@ export type SummaryRow = {
   source: 'instant' | 'llm';
   created_at: string;
 };
+
+export interface FinishedCycleRow {
+  match_id: string;
+  cycle: number;
+  result: string | null;
+  ended_at: string | null;
+}
 
 export type ChatRow = {
   id: number;
@@ -384,7 +412,22 @@ export class Store implements DataStore {
         snapshot TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        match_ids TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id);
     `);
+    // Older databases do not have the match selection column yet.
+    const columns = this.db.prepare('PRAGMA table_info(push_subscriptions)').all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === 'match_ids')) {
+      this.db.exec("ALTER TABLE push_subscriptions ADD COLUMN match_ids TEXT NOT NULL DEFAULT '[]'");
+    }
   }
 
   close(): void {
@@ -426,7 +469,7 @@ export class Store implements DataStore {
   }
 
   listMatchRows(): MatchRow[] {
-    return this.db.prepare('SELECT * FROM matches ORDER BY created_at ASC').all() as unknown as MatchRow[];
+    return this.db.prepare('SELECT * FROM matches ORDER BY created_at ASC, id ASC').all() as unknown as MatchRow[];
   }
 
   getMaxSeq(matchId: string): number {
@@ -450,6 +493,14 @@ export class Store implements DataStore {
       matchId,
       cycle,
     );
+  }
+
+  listFinishedCycles(limit: number): FinishedCycleRow[] {
+    return this.db
+      .prepare(
+        'SELECT match_id, cycle, result, ended_at FROM match_cycles WHERE ended_at IS NOT NULL AND result IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT ?',
+      )
+      .all(limit) as unknown as FinishedCycleRow[];
   }
 
   // ---------- Balls ----------
@@ -488,11 +539,6 @@ export class Store implements DataStore {
     );
     const row = this.db.prepare('SELECT * FROM balls WHERE id = ?').get(Number(result.lastInsertRowid)) as BallRow;
     return ballFromRow(row);
-  }
-
-  getBallBySeq(matchId: string, seq: number): BallEvent | undefined {
-    const row = this.db.prepare('SELECT * FROM balls WHERE match_id = ? AND seq = ?').get(matchId, seq) as BallRow | undefined;
-    return row ? ballFromRow(row) : undefined;
   }
 
   getBallsSince(matchId: string, since: number): BallEvent[] {
@@ -539,15 +585,11 @@ export class Store implements DataStore {
     return row ? predictionFromRow(row) : undefined;
   }
 
-  getPredictionsForOver(matchId: string, cycle: number, innings: number, over: number): PredictionRecord[] {
+  scoreOverPredictions(matchId: string, cycle: number, innings: number, over: number, actualRuns: number, scoredAt: string): number {
     const rows = this.db.prepare(
       'SELECT * FROM predictions WHERE match_id = ? AND cycle = ? AND innings = ? AND over_no = ? ORDER BY id ASC',
     ).all(matchId, cycle, innings, over) as unknown as PredictionRow[];
-    return rows.map(predictionFromRow);
-  }
-
-  scoreOverPredictions(matchId: string, cycle: number, innings: number, over: number, actualRuns: number, scoredAt: string): number {
-    const pending = this.getPredictionsForOver(matchId, cycle, innings, over).filter((p) => p.scoredAt === null);
+    const pending = rows.map(predictionFromRow).filter((p) => p.scoredAt === null);
     if (pending.length === 0) return 0;
     const update = this.db.prepare(
       'UPDATE predictions SET points = ?, runs_scored = ?, scored_at = ? WHERE id = ? AND scored_at IS NULL',
@@ -604,6 +646,28 @@ export class Store implements DataStore {
     return rows.map(predictionFromRow);
   }
 
+  getMyPicks(userId: string, limit = 50): MyPick[] {
+    const rows = this.db.prepare(
+      `SELECT p.*, m.title, m.home_team, m.away_team
+       FROM predictions p JOIN matches m ON m.id = p.match_id
+       WHERE p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+    ).all(userId, limit) as unknown as Array<PredictionRow & { title: string; home_team: string; away_team: string }>;
+    return rows.map((row) => ({
+      ...predictionFromRow(row),
+      title: row.title,
+      homeTeam: row.home_team,
+      awayTeam: row.away_team,
+    }));
+  }
+
+  listLeaderboardPicks(): LeaderboardPickRow[] {
+    return this.db.prepare(
+      `SELECT p.user_id, u.name, p.match_id, p.points, p.scored_at, p.id
+       FROM predictions p JOIN users u ON u.id = p.user_id
+       ORDER BY p.user_id ASC, p.scored_at ASC, p.id ASC`,
+    ).all() as unknown as LeaderboardPickRow[];
+  }
+
   // ---------- Chat ----------
 
   insertChat(input: InsertChatInput): ChatMessage {
@@ -652,16 +716,31 @@ export class Store implements DataStore {
     return record;
   }
 
-  getSummary(matchId: string, cycle: number, innings: number): SummaryRecord | null {
-    const row = this.db.prepare('SELECT * FROM summaries WHERE match_id = ? AND cycle = ? AND innings = ?').get(matchId, cycle, innings) as SummaryRow | undefined;
-    return row ? summaryFromRow(row) : null;
-  }
-
   getLatestSummary(matchId: string): SummaryRecord | null {
     const row = this.db.prepare(
       'SELECT * FROM summaries WHERE match_id = ? ORDER BY created_at DESC, cycle DESC, innings DESC LIMIT 1',
     ).get(matchId) as SummaryRow | undefined;
     return row ? summaryFromRow(row) : null;
+  }
+
+  // ---------- Push subscriptions ----------
+
+  upsertPushSubscription(input: InsertPushSubscriptionInput): void {
+    this.db.prepare(
+      `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, match_ids, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (endpoint) DO UPDATE SET
+         user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
+         match_ids = excluded.match_ids, created_at = excluded.created_at`,
+    ).run(input.endpoint, input.userId, input.p256dh, input.auth, JSON.stringify(input.matchIds), input.createdAt);
+  }
+
+  deletePushSubscription(endpoint: string, userId: string): void {
+    this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(endpoint, userId);
+  }
+
+  listPushSubscriptions(): PushSubscriptionRow[] {
+    return this.db.prepare('SELECT * FROM push_subscriptions ORDER BY created_at ASC').all() as unknown as PushSubscriptionRow[];
   }
 
   // ---------- Cached snapshot ----------

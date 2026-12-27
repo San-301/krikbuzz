@@ -3,8 +3,10 @@ import type {
   BallEvent,
   ChatMessage,
   LeaderboardEntry,
+  LeaderboardPickRow,
   MatchResult,
   MatchSnapshot,
+  MyPick,
   PredictionRecord,
   Role,
   SummaryRecord,
@@ -18,11 +20,14 @@ import {
   type BallRow,
   type ChatRow,
   type CreateUserInput,
+  type FinishedCycleRow,
   type InsertChatInput,
   type InsertPredictionInput,
   type MatchRow,
   type NewBall,
   type PredictionRow,
+  type PushSubscriptionRow,
+  type InsertPushSubscriptionInput,
   type SummaryRow,
   type UserRow,
 } from './db';
@@ -52,19 +57,21 @@ export class PgStore implements DataStore {
   private readonly url: string;
   private readonly schema: string;
   private readonly executor: Executor;
-  private readonly ownedPool: Pool | null;
+  /** Root store owns the pool. Transaction stores hold one checked-out client. */
+  private readonly pool: Pool | null;
+  private readonly client: PoolClient | null;
 
-  constructor(databaseUrl: string, schema = 'public', pool: Pool | null = null, executor?: PoolClient) {
+  constructor(databaseUrl: string, schema = 'public', pool: Pool | null = null, client: PoolClient | null = null) {
     if (!SCHEMA_NAME.test(schema)) {
       throw new Error('PG_SCHEMA must contain only lowercase letters, numbers and underscores.');
     }
     this.url = databaseUrl;
     this.schema = schema;
-    this.ownedPool = pool;
-    if (executor) {
-      this.executor = executor;
-    } else if (pool) {
-      this.executor = pool;
+    this.client = client;
+    if (pool) {
+      this.pool = pool;
+    } else if (client) {
+      this.pool = null;
     } else {
       const created = new Pool({
         connectionString: databaseUrl,
@@ -73,9 +80,9 @@ export class PgStore implements DataStore {
         options: `-c search_path=${schema}`,
       });
       created.on('error', (err) => console.error('[postgres] idle client error:', err.message));
-      this.ownedPool = created;
-      this.executor = created;
+      this.pool = created;
     }
+    this.executor = client ?? this.pool!;
   }
 
   async init(): Promise<void> {
@@ -89,18 +96,19 @@ export class PgStore implements DataStore {
           await admin.end();
         }
       }
-      const pool = this.executor as Pool;
-      await pool.query('SELECT 1');
+      await this.executor.query('SELECT 1');
       await this.migrate();
     } catch (err) {
       const code = (err as { code?: string }).code;
       const hint = code === '3D000'
         ? 'The database does not exist. Create it first (for example: CREATE DATABASE krikbuzz;).'
         : code === '28P01' || code === '28000'
-          ? 'Check the user name and password in DATABASE_URL.'
-          : code === 'ECONNREFUSED'
-            ? 'Check that the PostgreSQL service is running and the host/port are correct.'
-            : 'Check DATABASE_URL and that the schema can be created.';
+          ? 'The password in DATABASE_URL does not match the role. Run node scripts/setup-postgres.mjs to sync it.'
+          : code === '42501'
+            ? 'The role needs permission to create tables in this database. Make it the database owner.'
+            : code === 'ECONNREFUSED'
+              ? 'Check that the PostgreSQL service is running and the host/port are correct.'
+              : 'Check DATABASE_URL and that the schema can be created.';
       throw new Error(`PostgreSQL connection failed (${code || 'no code'}). ${hint}`);
     }
   }
@@ -212,11 +220,23 @@ export class PgStore implements DataStore {
         snapshot TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        match_ids TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id);
+      ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS match_ids TEXT NOT NULL DEFAULT '[]';
     `);
   }
 
   async close(): Promise<void> {
-    if (this.ownedPool) await this.ownedPool.end();
+    // A transaction wrapper does not own the pool and must not close it.
+    if (!this.client && this.pool) await this.pool.end();
   }
 
   private async query<T extends QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -225,14 +245,12 @@ export class PgStore implements DataStore {
   }
 
   async transaction<T>(fn: (tx: DataStore) => T | Promise<T>): Promise<T> {
-    if (!this.ownedPool) {
-      // Already inside a transaction on this client.
-      return fn(this);
-    }
-    const client = await this.ownedPool.connect();
+    // A nested transaction joins the current transaction on the same client.
+    if (this.client) return fn(this);
+    const client = await this.pool!.connect();
     try {
       await client.query('BEGIN');
-      const tx = new PgStore(this.url, this.schema, this.ownedPool, client);
+      const tx = new PgStore(this.url, this.schema, this.pool, client);
       const result = await fn(tx);
       await client.query('COMMIT');
       return result;
@@ -290,7 +308,7 @@ export class PgStore implements DataStore {
   }
 
   async listMatchRows(): Promise<MatchRow[]> {
-    return this.query<MatchRow>('SELECT * FROM matches ORDER BY created_at ASC');
+    return this.query<MatchRow>('SELECT * FROM matches ORDER BY created_at ASC, id ASC');
   }
 
   async getMaxSeq(matchId: string): Promise<number> {
@@ -321,6 +339,15 @@ export class PgStore implements DataStore {
     await this.executor.query(
       'UPDATE match_cycles SET ended_at = $1, result = $2 WHERE match_id = $3 AND cycle = $4',
       [endedAt, JSON.stringify(result), matchId, cycle],
+    );
+  }
+
+  async listFinishedCycles(limit: number): Promise<FinishedCycleRow[]> {
+    return this.query<FinishedCycleRow>(
+      `SELECT match_id, cycle, result, ended_at FROM match_cycles
+       WHERE ended_at IS NOT NULL AND result IS NOT NULL
+       ORDER BY ended_at DESC, id DESC LIMIT $1`,
+      [limit],
     );
   }
 
@@ -361,11 +388,6 @@ export class PgStore implements DataStore {
       ],
     );
     return ballFromRow(rows[0]);
-  }
-
-  async getBallBySeq(matchId: string, seq: number): Promise<BallEvent | undefined> {
-    const rows = await this.query<BallRow>('SELECT * FROM balls WHERE match_id = $1 AND seq = $2', [matchId, seq]);
-    return rows[0] ? ballFromRow(rows[0]) : undefined;
   }
 
   async getBallsSince(matchId: string, since: number): Promise<BallEvent[]> {
@@ -419,15 +441,6 @@ export class PgStore implements DataStore {
       [matchId, cycle, userId, innings, over],
     );
     return rows[0] ? predictionFromRow(rows[0]) : undefined;
-  }
-
-  async getPredictionsForOver(matchId: string, cycle: number, innings: number, over: number): Promise<PredictionRecord[]> {
-    const rows = await this.query<PredictionRow>(
-      `SELECT * FROM predictions
-       WHERE match_id = $1 AND cycle = $2 AND innings = $3 AND over_no = $4 ORDER BY id ASC`,
-      [matchId, cycle, innings, over],
-    );
-    return rows.map(predictionFromRow);
   }
 
   async scoreOverPredictions(
@@ -502,6 +515,30 @@ export class PgStore implements DataStore {
     return rows.map(predictionFromRow);
   }
 
+  async getMyPicks(userId: string, limit = 50): Promise<MyPick[]> {
+    const rows = await this.query<PredictionRow & { title: string; home_team: string; away_team: string }>(
+      `SELECT p.*, m.title, m.home_team, m.away_team
+       FROM predictions p JOIN matches m ON m.id = p.match_id
+       WHERE p.user_id = $1 ORDER BY p.created_at DESC, p.id DESC LIMIT $2`,
+      [userId, limit],
+    );
+    return rows.map((row) => ({
+      ...predictionFromRow(row),
+      title: row.title,
+      homeTeam: row.home_team,
+      awayTeam: row.away_team,
+    }));
+  }
+
+  async listLeaderboardPicks(): Promise<LeaderboardPickRow[]> {
+    const rows = await this.query<LeaderboardPickRow>(
+      `SELECT p.user_id, u.name, p.match_id, p.points, p.scored_at, p.id
+       FROM predictions p JOIN users u ON u.id = p.user_id
+       ORDER BY p.user_id ASC, p.scored_at ASC, p.id ASC`,
+    );
+    return rows.map((row) => ({ ...row, points: Number(row.points), id: Number(row.id) }));
+  }
+
   // ---------- Chat ----------
 
   async insertChat(input: InsertChatInput): Promise<ChatMessage> {
@@ -556,20 +593,33 @@ export class PgStore implements DataStore {
     return record;
   }
 
-  async getSummary(matchId: string, cycle: number, innings: number): Promise<SummaryRecord | null> {
-    const rows = await this.query<SummaryRow>(
-      'SELECT * FROM summaries WHERE match_id = $1 AND cycle = $2 AND innings = $3',
-      [matchId, cycle, innings],
-    );
-    return rows[0] ? summaryFromRow(rows[0]) : null;
-  }
-
   async getLatestSummary(matchId: string): Promise<SummaryRecord | null> {
     const rows = await this.query<SummaryRow>(
       'SELECT * FROM summaries WHERE match_id = $1 ORDER BY created_at DESC, cycle DESC, innings DESC LIMIT 1',
       [matchId],
     );
     return rows[0] ? summaryFromRow(rows[0]) : null;
+  }
+
+  // ---------- Push subscriptions ----------
+
+  async upsertPushSubscription(input: InsertPushSubscriptionInput): Promise<void> {
+    await this.executor.query(
+      `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, match_ids, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (endpoint) DO UPDATE SET
+         user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+         match_ids = EXCLUDED.match_ids, created_at = EXCLUDED.created_at`,
+      [input.endpoint, input.userId, input.p256dh, input.auth, JSON.stringify(input.matchIds), input.createdAt],
+    );
+  }
+
+  async deletePushSubscription(endpoint: string, userId: string): Promise<void> {
+    await this.executor.query('DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2', [endpoint, userId]);
+  }
+
+  async listPushSubscriptions(): Promise<PushSubscriptionRow[]> {
+    return this.query<PushSubscriptionRow>('SELECT * FROM push_subscriptions ORDER BY created_at ASC');
   }
 
   // ---------- Cached snapshot ----------

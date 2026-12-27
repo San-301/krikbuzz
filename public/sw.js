@@ -1,5 +1,5 @@
 /* Krikbuzz Live service worker: app-shell and last scorecard offline support. */
-const CACHE = 'krikbuzz-v1';
+const CACHE = 'krikbuzz-v14';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -85,14 +85,40 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// Real background push: the server sends wicket alerts even when the app is closed.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = {};
+  }
+  const title = data.title || 'Krikbuzz Live';
+  const options = {
+    body: data.body || 'Open the live match centre for the latest score.',
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    tag: data.tag || 'krikbuzz-wicket',
+    renotify: true,
+    data: { url: data.url || '/' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) return client.focus();
+        if (!('focus' in client)) continue;
+        // Open the match that raised the alert, even when another match is already open.
+        if ('navigate' in client && client.url !== target) {
+          return client.navigate(target).then((page) => (page ? page.focus() : undefined));
+        }
+        return client.focus();
       }
-      return self.clients.openWindow('/');
+      return self.clients.openWindow(target);
     }),
   );
 });

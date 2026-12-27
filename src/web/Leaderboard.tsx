@@ -11,11 +11,7 @@ export function Leaderboard({ entries, user }: LeaderboardProps) {
   return (
     <section className="panel leaderboard-panel" aria-labelledby="leaderboard-title">
       <div className="panel-head">
-        <div>
-          <span className="eyebrow">Points race</span>
-          <h2 id="leaderboard-title" className="panel-title">Leaderboard</h2>
-        </div>
-        <span className="panel-icon" aria-hidden="true"><TrophyIcon width={20} height={20} /></span>
+        <h2 id="leaderboard-title" className="panel-title">Leaderboard</h2>
       </div>
 
       {entries.length === 0 ? (

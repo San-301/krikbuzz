@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" role="img" aria-label="Illustrated portrait of Marcus Reid">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f4e8c"/>
+      <stop offset="1" stop-color="#0b2447"/>
+    </linearGradient>
+    <linearGradient id="jersey" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#33424d" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#33424d" stop-opacity="0.82"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="320" rx="36" fill="url(#bg)"/>
+  <circle cx="268" cy="52" r="92" fill="#ffffff" opacity="0.06"/>
+  <circle cx="42" cy="250" r="80" fill="#000000" opacity="0.10"/>
+  <path d="M52 320c8-68 46-100 108-100s100 32 108 100z" fill="url(#jersey)"/>
+  <path d="M122 228c8 22 22 34 38 34s30-12 38-34l-10-10-28 16-28-16z" fill="#d7e1e8" opacity="0.9"/>
+  <path d="M136 216h48v38c0 18-10 28-24 28s-24-10-24-28z" fill="#a36b45"/>
+  <path d="M94 244c14-14 30-22 50-24l16 18 16-18c20 2 36 10 50 24l-12 18c-14-10-28-16-42-18l-12 16-12-16c-14 2-28 8-42 18z" fill="#d7e1e8" opacity="0.75"/>
+  <ellipse cx="160" cy="142" rx="62" ry="72" fill="#a36b45"/>
+  <ellipse cx="99" cy="148" rx="12" ry="18" fill="#a36b45"/>
+  <ellipse cx="221" cy="148" rx="12" ry="18" fill="#a36b45"/>
+  
+      <circle cx="160" cy="58" r="30" fill="#1c1410"/>
+      <path d="M98 146c0-52 26-86 62-86s62 34 62 86c-14-24-36-38-62-38s-48 14-62 38z" fill="#1c1410"/>
+      <path d="M108 126c12-24 28-36 52-36s40 12 52 36c-16-12-34-18-52-18s-36 6-52 18z" fill="#1c1410"/>
+  
+    <path d="M126 140c8-6 20-6 28 0M166 140c8-6 20-6 28 0" stroke="#2b1c13" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.8"/>
+    <ellipse cx="140" cy="152" rx="5" ry="5" fill="#24170f"/>
+    <ellipse cx="180" cy="152" rx="5" ry="5" fill="#24170f"/>
+    <path d="M160 154v14" stroke="#b47b58" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+    
+    <path d="M146 176c8 6 20 6 28 0" stroke="#7a3b2c" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <g opacity="0.92">
+    <rect x="18" y="278" width="58" height="28" rx="14" fill="#07131a" opacity="0.55"/>
+    <text x="47" y="297" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="#ffffff">MR</text>
+  </g>
+</svg>

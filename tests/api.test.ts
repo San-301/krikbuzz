@@ -11,6 +11,7 @@ let backend: TestBackend;
 let ctx: Krikbuzz;
 let baseUrl: string;
 let wsUrl: string;
+const pushWickets: BallEvent[] = [];
 
 async function api(path: string, init: RequestInit = {}): Promise<{ status: number; body: any; headers: Headers }> {
   const response = await fetch(`${baseUrl}${path}`, init);
@@ -83,6 +84,12 @@ beforeAll(async () => {
     adminPassword: 'adminpass123',
     adminName: 'Test Admin',
     jwtSecret: 'test-secret',
+    pushNotifier: {
+      configured: true,
+      publicKey: 'test-public-key',
+      notifyWicket: (ball) => { pushWickets.push(ball); },
+      notifyFixtureReminder: () => {},
+    },
   });
   ctx = backend.ctx;
   console.log(`[tests] api.test storage: ${ctx.store.kind}`);
@@ -282,6 +289,79 @@ describe('chat moderation, rate limit and realtime', () => {
     } finally {
       ws.close();
     }
+  });
+});
+
+describe('Web Push wicket alerts', () => {
+  it('stores, updates and removes a signed-in fan subscription', async () => {
+    const fan = await signup('Push Fan', 'push-fan@example.com');
+    const meta = await api('/api/meta');
+    expect(meta.body.push.configured).toBe(true);
+    expect(meta.body.push.publicKey).toBe('test-public-key');
+
+    const subscription = {
+      endpoint: 'https://push.example.test/send/abc123',
+      keys: { p256dh: 'BOrT9xTESTKEYp256dh', auth: 'AUTHKEY12345' },
+      matchIds: ['demo'],
+    };
+    const anon = await api('/api/push/subscribe', json(null, subscription));
+    expect(anon.status).toBe(401);
+
+    const saved = await api('/api/push/subscribe', json(fan.token, subscription));
+    expect(saved.status).toBe(201);
+    const rows = await ctx.store.listPushSubscriptions();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].endpoint).toBe(subscription.endpoint);
+    expect(rows[0].user_id).toBe(fan.user.id);
+    expect(rows[0].match_ids).toBe('["demo"]');
+
+    // Re-subscribing the same endpoint updates it instead of adding a duplicate.
+    const again = await api('/api/push/subscribe', json(fan.token, {
+      ...subscription,
+      keys: { p256dh: 'BOrT9xTESTKEYUPDATED', auth: 'AUTHKEY67890' },
+      matchIds: ['demo', 'eng-sa'],
+    }));
+    expect(again.status).toBe(201);
+    expect(await ctx.store.listPushSubscriptions()).toHaveLength(1);
+    expect((await ctx.store.listPushSubscriptions())[0].match_ids).toBe('["demo","eng-sa"]');
+
+    // Upcoming fixture ids are accepted too, so a fan can follow a match reminder.
+    const fixtureSaved = await api('/api/push/subscribe', json(fan.token, {
+      ...subscription,
+      matchIds: ['demo', 'eng-sa', 'up-ind-eng'],
+    }));
+    expect(fixtureSaved.status).toBe(201);
+    expect((await ctx.store.listPushSubscriptions())[0].match_ids).toBe('["demo","eng-sa","up-ind-eng"]');
+
+    const unknownMatch = await api('/api/push/subscribe', json(fan.token, {
+      ...subscription,
+      endpoint: 'https://push.example.test/send/unknown',
+      matchIds: ['not-a-match'],
+    }));
+    expect(unknownMatch.status).toBe(400);
+
+    const removed = await api('/api/push/subscribe', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fan.token}` },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    });
+    expect(removed.status).toBe(200);
+    expect(await ctx.store.listPushSubscriptions()).toHaveLength(0);
+  });
+
+  it('calls the push sender for a simulated wicket', async () => {
+    const admin = await api('/api/auth/login', json(null, { email: 'admin@test.local', password: 'adminpass123' }));
+    const before = pushWickets.length;
+    let wicket: BallEvent | null = null;
+    for (let i = 0; i < 250 && !wicket; i += 1) {
+      const ball = await simulateAs(admin.body.token);
+      if (ball.isWicket) wicket = ball;
+    }
+    expect(wicket).not.toBeNull();
+    await waitFor(() => pushWickets.length > before);
+    const notified = pushWickets[pushWickets.length - 1];
+    expect(notified.seq).toBe(wicket!.seq);
+    expect(notified.isWicket).toBe(true);
   });
 });
 

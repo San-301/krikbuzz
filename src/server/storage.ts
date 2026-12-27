@@ -2,13 +2,26 @@ import type {
   BallEvent,
   ChatMessage,
   LeaderboardEntry,
+  LeaderboardPickRow,
   MatchResult,
   MatchSnapshot,
+  MyPick,
   PredictionRecord,
   Role,
   SummaryRecord,
 } from '../shared/types';
-import { Store, type CreateUserInput, type InsertChatInput, type InsertPredictionInput, type MatchRow, type NewBall, type UserRow } from './db';
+import {
+  Store,
+  type CreateUserInput,
+  type FinishedCycleRow,
+  type InsertChatInput,
+  type InsertPredictionInput,
+  type InsertPushSubscriptionInput,
+  type MatchRow,
+  type NewBall,
+  type PushSubscriptionRow,
+  type UserRow,
+} from './db';
 import type { DemoMatchSeed } from './demo';
 import type { AppConfig } from './env';
 
@@ -36,9 +49,9 @@ export interface DataStore {
   getMaxCycle(matchId: string): Awaitable<number>;
   createCycle(matchId: string, cycle: number, startedAt: string): Awaitable<void>;
   finishCycle(matchId: string, cycle: number, result: MatchResult, endedAt: string): Awaitable<void>;
+  listFinishedCycles(limit: number): Awaitable<FinishedCycleRow[]>;
 
   insertBall(ball: NewBall): Awaitable<BallEvent>;
-  getBallBySeq(matchId: string, seq: number): Awaitable<BallEvent | undefined>;
   getBallsSince(matchId: string, since: number): Awaitable<BallEvent[]>;
   getCycleBalls(matchId: string, cycle: number): Awaitable<BallEvent[]>;
   getRecentBalls(matchId: string, cycle: number, limit: number): Awaitable<BallEvent[]>;
@@ -46,17 +59,21 @@ export interface DataStore {
 
   insertPrediction(input: InsertPredictionInput): Awaitable<PredictionRecord>;
   getPrediction(matchId: string, cycle: number, userId: string, innings: number, over: number): Awaitable<PredictionRecord | undefined>;
-  getPredictionsForOver(matchId: string, cycle: number, innings: number, over: number): Awaitable<PredictionRecord[]>;
   scoreOverPredictions(matchId: string, cycle: number, innings: number, over: number, actualRuns: number, scoredAt: string): Awaitable<number>;
   getLeaderboard(matchId: string): Awaitable<LeaderboardEntry[]>;
   getMyPredictions(matchId: string, userId: string, cycle: number, limit?: number): Awaitable<PredictionRecord[]>;
+  getMyPicks(userId: string, limit?: number): Awaitable<MyPick[]>;
+  listLeaderboardPicks(): Awaitable<LeaderboardPickRow[]>;
 
   insertChat(input: InsertChatInput): Awaitable<ChatMessage>;
   listChat(matchId: string, limit?: number): Awaitable<ChatMessage[]>;
 
   upsertSummary(record: SummaryRecord): Awaitable<SummaryRecord>;
-  getSummary(matchId: string, cycle: number, innings: number): Awaitable<SummaryRecord | null>;
   getLatestSummary(matchId: string): Awaitable<SummaryRecord | null>;
+
+  upsertPushSubscription(input: InsertPushSubscriptionInput): Awaitable<void>;
+  deletePushSubscription(endpoint: string, userId: string): Awaitable<void>;
+  listPushSubscriptions(): Awaitable<PushSubscriptionRow[]>;
 
   saveSnapshot(snapshot: MatchSnapshot): Awaitable<void>;
   getSnapshot(matchId: string): Awaitable<MatchSnapshot | null>;

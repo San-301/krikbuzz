@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api';
-import { MicIcon, SendIcon, SparkIcon } from './icons';
+import { MicIcon, SendIcon } from './icons';
 
 interface AskMessage {
   id: number;
@@ -156,17 +156,12 @@ export function AskMatch({ matchId }: AskMatchProps) {
   return (
     <section className="panel ask-panel" aria-labelledby="ask-title">
       <div className="panel-head">
-        <div>
-          <span className="eyebrow">Chat with the scorecard</span>
-          <h2 id="ask-title" className="panel-title">Ask the match</h2>
-        </div>
-        <span className="ask-ai-badge"><SparkIcon width={14} height={14} /> Grounded</span>
+        <h2 id="ask-title" className="panel-title">Ask the match</h2>
       </div>
 
       <div className="ask-list" ref={listRef} aria-live="polite" aria-label="Ask the Match conversation">
         {messages.length === 0 && !busy ? (
           <div className="ask-intro">
-            <span className="ask-intro-icon" aria-hidden="true"><SparkIcon width={24} height={24} /></span>
             <p className="ask-intro-title">Ask about this match</p>
             <p className="ask-intro-copy">I answer from stored deliveries only. If the data does not hold the answer, I will say so.</p>
           </div>
@@ -216,7 +211,7 @@ export function AskMatch({ matchId }: AskMatchProps) {
             className="text-input ask-input"
             type="text"
             maxLength={500}
-            placeholder={listening ? 'Listening… speak your question' : 'Ask about the score, a player, an over…'}
+            placeholder={listening ? 'Listening… speak your question' : 'Ask about the match…'}
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
             autoComplete="off"

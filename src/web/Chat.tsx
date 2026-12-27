@@ -82,10 +82,7 @@ export function Chat({ matchId, messages, user, token, onOpenAuth, onMessageSent
   return (
     <section className="panel chat-panel" aria-labelledby="chat-title">
       <div className="panel-head">
-        <div>
-          <span className="eyebrow">In the stands</span>
-          <h2 id="chat-title" className="panel-title">Fan chat</h2>
-        </div>
+        <h2 id="chat-title" className="panel-title">Fan chat</h2>
         <div className="chat-head-meta">
           <span className="live-mini"><span aria-hidden="true" />Live</span>
           <span className="panel-count">5 msgs / 10s</span>

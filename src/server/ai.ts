@@ -70,8 +70,6 @@ export interface Facts {
 
 export const REFUSAL = 'I can only answer from the stored match data, and that is not in it.';
 
-const CRICKET_TERMS = /\b(cricket|match|innings|over|ball|run|runs|wicket|wickets|score|scorecard|batting|bowling|batter|bowler|batsman|striker|six|sixes|four|fours|boundary|boundaries|extra|extras|wide|wides|no.?ball|run rate|target|chase|team|teams|player|players|stadium|venue|leaderboard|predict|prediction|commentary|out|bat)\b/i;
-
 const ABUSE_PATTERNS: RegExp[] = [
   /\b(fuck(?:er|ing|ed|s)?|motherfuck(?:er|ing)?|shit(?:ty|ting)?|bullshit|bitch(?:es|ing)?|bastard|asshole|dickhead|cunt|slut|whore)\b/i,
   /\b(nigger|nigga|faggot|retard(?:ed)?|spastic|tranny)\b/i,
@@ -560,7 +558,12 @@ export class AIService {
         const parsed = parseJsonLoose(raw) as { summary?: unknown; highlights?: unknown } | null;
         const summary = typeof parsed?.summary === 'string' ? oneLine(parsed.summary, 360) : '';
         const highlights = Array.isArray(parsed?.highlights)
-          ? parsed!.highlights.filter((h): h is string => typeof h === 'string').map((h) => oneLine(h, 180)).slice(0, 3)
+          ? parsed!.highlights
+            .filter((h): h is string => typeof h === 'string')
+            // The page adds its own numbers, so drop list markers the model may add.
+            .map((h) => oneLine(h, 180).replace(/^\s*\d+[.)]\s*/, ''))
+            .filter((h) => h.length > 0)
+            .slice(0, 3)
           : [];
         if (!summary || highlights.length !== 3) return;
         if (!numbersAreGrounded(`${summary} ${highlights.join(' ')}`, inningsFacts)) {
@@ -649,8 +652,49 @@ export class AIService {
       return { answer: REFUSAL, source: 'refusal' };
     }
   }
-}
 
-export function isCricketQuestion(question: string): boolean {
-  return CRICKET_TERMS.test(question);
+  /** Writes a short generated text, but keeps the instant text if any number is not grounded. */
+  private async groundedWrite(
+    instant: string,
+    facts: unknown,
+    systemPrompt: string,
+  ): Promise<{ text: string; source: 'data' | 'llm' }> {
+    if (!this.llm.enabled) return { text: instant, source: 'data' };
+    const messages: LLMMessage[] = [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: JSON.stringify(facts) },
+    ];
+    try {
+      const raw = await this.llm.complete(messages, { maxTokens: 180, temperature: 0.3, timeoutMs: 5000 });
+      const text = oneLine(raw, 520);
+      if (!text || !numbersAreGrounded(text, facts)) {
+        if (text) console.warn('[ai] generated text rejected: a number was not grounded in facts');
+        return { text: instant, source: 'data' };
+      }
+      return { text, source: 'llm' };
+    } catch (err) {
+      console.warn('[ai] generated text fallback used:', err instanceof Error ? err.message : err);
+      return { text: instant, source: 'data' };
+    }
+  }
+
+  preview(instant: string, facts: unknown): Promise<{ text: string; source: 'data' | 'llm' }> {
+    return this.groundedWrite(
+      instant,
+      facts,
+      'Write a short preview for an upcoming cricket match for Krikbuzz Live. Use ONLY the facts in the JSON. ' +
+      'Do not invent numbers, players, records, results, or outside facts. Every number must already appear in the JSON. ' +
+      'Keep it under 55 words, in simple English. Return plain text with no quotes or emojis.',
+    );
+  }
+
+  recap(instant: string, facts: unknown): Promise<{ text: string; source: 'data' | 'llm' }> {
+    return this.groundedWrite(
+      instant,
+      facts,
+      'Write a short recap for a finished cricket match for Krikbuzz Live. Use ONLY the facts in the JSON. ' +
+      'Do not invent numbers, players, records, results, or outside facts. Every number must already appear in the JSON. ' +
+      'Keep it under 55 words, in simple English. Return plain text with no quotes or emojis.',
+    );
+  }
 }

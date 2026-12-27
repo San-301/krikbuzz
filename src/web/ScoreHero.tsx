@@ -96,7 +96,6 @@ export function ScoreHero({ match, balls }: ScoreHeroProps) {
         <div className="over-card">
           <div className="mini-head">
             <h3>This over</h3>
-            <span className="mini-muted">Tap-free live ticker</span>
           </div>
           {match.thisOver.length > 0 ? (
             <ul className="over-chips" aria-label="Deliveries in this over">
@@ -151,7 +150,6 @@ export function ScoreHero({ match, balls }: ScoreHeroProps) {
         <div className="bowler-card">
           <div className="mini-head">
             <h3>Bowling</h3>
-            <span className="mini-muted">Current spell</span>
           </div>
           {match.bowler ? (
             <>

@@ -10,7 +10,8 @@ async function main(): Promise<void> {
   console.log(`  AI provider     : ${ctx.ai.info().configured ? `${ctx.ai.info().provider} (${ctx.ai.info().model})` : 'instant grounded mode (no LLM key set)'}`);
   console.log(`  Storage         : ${ctx.store.kind}${ctx.store.kind === 'postgres' ? ` (PostgreSQL schema: ${ctx.config.databaseSchema})` : ''}`);
   console.log(`  Event hub       : ${ctx.hub.kind}`);
-  console.log(`  Simulator       : ${ctx.simulator.isLeader ? `demo match, one ball every ${ctx.config.simTickMs} ms` : 'disabled on this instance'}`);
+  const matchCount = ctx.simulators.size;
+  console.log(`  Simulators      : ${ctx.simulator.isLeader ? `${matchCount} matches, one ball every ${ctx.config.simTickMs} ms` : 'disabled on this instance'}`);
   console.log('');
   if (ctx.config.jwtSecret === 'krikbuzz-dev-secret-change-me') {
     console.warn('  [warn] Using the development JWT secret. Set JWT_SECRET before deploying.');

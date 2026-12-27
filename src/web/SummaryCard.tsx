@@ -1,18 +1,19 @@
 import type { SummaryRecord } from '../shared/types';
-import { SummaryIcon } from './icons';
 
 interface SummaryCardProps {
   summary: SummaryRecord | null;
+}
+
+/** Removes any list number the text source added, because this list draws its own numbers. */
+function cleanHighlight(text: string): string {
+  return text.replace(/^\s*\d+[.)]\s*/, '').replace(/^\s*\d+(?=[A-Z])/, '').trim();
 }
 
 export function SummaryCard({ summary }: SummaryCardProps) {
   return (
     <section className="panel summary-panel" aria-labelledby="summary-title">
       <div className="panel-head">
-        <div>
-          <span className="eyebrow">Innings wrap</span>
-          <h2 id="summary-title" className="panel-title">AI innings summary</h2>
-        </div>
+        <h2 id="summary-title" className="panel-title">Innings summary</h2>
         {summary && (
           <span className={`source-chip ${summary.source === 'llm' ? 'source-llm' : 'source-instant'}`}>
             {summary.source === 'llm' ? 'Grounded AI' : 'Data engine'}
@@ -23,7 +24,6 @@ export function SummaryCard({ summary }: SummaryCardProps) {
       {summary ? (
         <div className="summary-body">
           <div className="summary-heading-row">
-            <span className="summary-icon" aria-hidden="true"><SummaryIcon width={18} height={18} /></span>
             <div>
               <div className="summary-team">{summary.battingTeam}</div>
               <div className="summary-innings">Innings {summary.innings} · Cycle {summary.cycle}</div>
@@ -34,7 +34,7 @@ export function SummaryCard({ summary }: SummaryCardProps) {
             {summary.highlights.map((highlight, index) => (
               <li key={index}>
                 <span className="highlight-number" aria-hidden="true">{index + 1}</span>
-                <span>{highlight}</span>
+                <span>{cleanHighlight(highlight)}</span>
               </li>
             ))}
           </ol>
@@ -42,7 +42,6 @@ export function SummaryCard({ summary }: SummaryCardProps) {
         </div>
       ) : (
         <div className="empty-state empty-state-compact">
-          <span className="summary-icon" aria-hidden="true"><SummaryIcon width={20} height={20} /></span>
           <p className="empty-title">Summary appears when an innings ends</p>
           <p className="empty-copy">Three highlights from the stored ball data, with no invented numbers.</p>
         </div>

@@ -1,8 +1,10 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with grounded AI. Fans get a live scoreboard, ball-by-ball commentary, over predictions, a leaderboard, moderated fan chat and “Ask the Match”. A built-in simulator keeps the `demo` match live forever, with one delivery every 2.5 seconds.
+A real-time cricket match centre with grounded AI. Fans get a live scoreboard, ball-by-ball commentary, over predictions, a leaderboard, moderated fan chat, real background wicket alerts and “Ask the Match”. A built-in simulator keeps the `demo` match live forever, with one delivery every 2.5 seconds.
 
 Built for the full-stack problem statement. The stack was chosen for a fan-out-heavy live workload, not copied from the examples.
+
+Docs: [ARCHITECTURE.md](ARCHITECTURE.md) · [VERIFY.md](VERIFY.md) · [DEPLOY.md](DEPLOY.md)
 
 ---
 
@@ -62,11 +64,13 @@ PostgreSQL 14 or newer is recommended. On Windows, `psql` is often at `C:\Progra
 
    Run these in pgAdmin Query Tool, or with `psql -U postgres` in a terminal.
 
-2. Copy `.env.example` to `.env` and set one line:
+2. Copy `.env.example` to `.env` and set one line. Use the same password you passed above. If the password has characters such as `@`, `#`, `%` or `/`, URL-encode them (for example `@` becomes `%40`).
 
    ```dotenv
    DATABASE_URL=postgresql://krikbuzz:choose-a-strong-password@127.0.0.1:5432/krikbuzz
    ```
+
+   **Shortcut:** you can skip steps 1 and 2 and run `npm run db:setup`. It reads the user, password and database name from `.env`, asks once for the PostgreSQL `postgres` superuser password, syncs the role password to match `.env`, creates `krikbuzz` and `krikbuzz_test`, and verifies both connections. The SQL file [`scripts/setup-postgres.sql`](scripts/setup-postgres.sql) does the same when run with `psql -v app_password=... -f scripts/setup-postgres.sql`.
 
 3. Start the server (`npm run dev` or `npm start`). On startup the server checks the connection and creates all tables and indexes automatically in schema `public` (or `PG_SCHEMA`). The console prints `Storage : postgres (PostgreSQL schema: public)` and `GET /api/meta` shows `storage.engine: "postgres"`.
 
@@ -80,7 +84,7 @@ PostgreSQL 14 or newer is recommended. On Windows, `psql` is often at `C:\Progra
 
 When `DATABASE_URL` is set, PostgreSQL is the only store. When it is unset, the app uses SQLite at `DB_PATH`. The API, simulator and WebSocket logic are the same for both.
 
-**Verified on PostgreSQL 19.0** using a temporary local instance on port 55432 (the default PostgreSQL service on port 5432 was not touched): the 25-test suite passes, the 50-client fan-out finished in 512 ms, a full two-innings cycle finished in 2.34 s, and the built server logged `Storage : postgres (PostgreSQL schema: public)`.
+**Verified on 27 December 2026:** the full suite (66 tests, 13 files) passes on both SQLite (3.50 s) and local PostgreSQL (5.67 s, `TEST_DATABASE_URL` pointing at `krikbuzz_test`; each file uses a temporary schema). The built server was also started against a fresh temporary PostgreSQL schema and a fresh SQLite file: `npm run verify:contract` passed every check on both, `npm run db:check` passed on both, and the 50-client fan-out check finished in 4 ms locally (limit 1000 ms). See [VERIFY.md](VERIFY.md) for the manual steps and logs.
 
 ### Seeded admin
 
@@ -101,7 +105,7 @@ Without a key, the app runs in **instant grounded mode**: deterministic commenta
 # Groq (OpenAI-compatible)
 LLM_PROVIDER=groq
 GROQ_API_KEY=...
-LLM_MODEL=llama-3.1-8b-instant
+LLM_MODEL=openai/gpt-oss-20b
 
 # or Gemini
 # LLM_PROVIDER=gemini
@@ -126,7 +130,9 @@ LLM_MODEL=llama-3.1-8b-instant
 # LLM_MODEL=...
 ```
 
-All model calls have a timeout. If a call fails or times out, the stored instant fallback is kept. The live feed never waits for an LLM.
+All model calls have a timeout. If a call fails or times out, the stored instant fallback is kept. The live feed never waits for an LLM. Template keys such as `your_key` are rejected by the client and keep instant grounded mode, so a copied `.env` never sends bogus provider calls.
+
+**Verify the live provider:** after putting a real key in `.env`, run `npm run verify:llm`. It runs against a temporary SQLite database and checks five things: a direct provider call, a commentary upgrade, AI moderation blocking subtle abuse with 422, a grounded Ask answer from the LLM, and a refusal to answer outside knowledge. It prints PASS or FAIL for each. The default Groq model is `openai/gpt-oss-20b` (Groq retired `llama-3.1-8b-instant` for free and developer keys on 16 August 2026); change `LLM_MODEL` if your provider serves a different model. For GPT-OSS models, the client sets `reasoning_effort: low` and adds 768 tokens for reasoning so the answer is not cut off.
 
 ---
 
@@ -148,6 +154,8 @@ All model calls have a timeout. If a call fails or times out, the stored instant
 | `REDIS_URL` | unset | Enables Redis pub/sub hub and shared rate limiter. |
 | `LLM_PROVIDER` | auto-detect | `groq`, `gemini`, `openrouter`, `byteplus`, `compatible`. |
 | `LLM_TIMEOUT_MS` | `6000` | Provider timeout. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | unset | Web Push key pair for real background wicket alerts. Generate with `npm run push:keys`. |
+| `VAPID_SUBJECT` | `mailto:admin@krikbuzz.dev` | Contact address sent with Web Push requests. |
 
 ---
 
@@ -173,6 +181,22 @@ Base URL: `http://127.0.0.1:4000`. JSON in and out. Protected routes use `Author
 | `POST /api/matches/:id/ask` `{ question }` | — | `{ answer, source }` where `source` is `data`, `llm` or `refusal`. |
 | `POST /api/matches/:id/simulate` | **admin** | Default action delivers one ball now: `{ ok, ball, match }`. Optional body `{ "action": "stop" \| "start" \| "ball" }`. |
 | `GET /api/matches/:id/summary/latest` | — | `{ summary }` — latest innings summary with exactly three highlights. |
+| `GET /api/matches/:id/scorecard` | — | Full two-innings scorecard: batting, bowling, extras and fall of wickets. |
+| `GET /api/matches/:id/squads` | — | `{ squads }` — playing XI for both teams with roles, portraits, captain and keeper marks. Unknown id returns `404`. |
+| `GET /api/results?limit=100` | — | Recent finished matches with player of the match and both playing XIs. `limit` is clamped to 1–200. |
+| `GET /api/results/:matchId/:cycle` | — | One finished result with its scorecard, player of the match and playing XIs. |
+| `GET /api/upcoming` | — | Fixtures with date, series, probable XI and a short AI preview. |
+| `GET /api/series` | — | Series with live, upcoming and up to 20 recent results each. |
+| `GET /api/rankings?gender=men\|women&format=Test\|ODI\|T20I&category=batting\|bowling\|all-rounder` | — | ICC-style ranking table. Invalid values return `400`. |
+| `GET /api/players?q=<text>` | — | Searchable player list by name, team or role. |
+| `GET /api/players/:id` | — | Full profile: bio, rankings, form and career summaries. Unknown id returns `404`. |
+| `GET /api/teams?q=<text>` | — | Team list: Test, Associate and women's teams. Optional name or code search. |
+| `GET /api/teams/:id` | — | Team page data: facts, grouped squad and career tables. Unknown id returns `404`. |
+| `GET /api/leaderboard/global` | — | All-time fan leaderboard with streaks. |
+| `GET /api/me/summary` | fan/admin | Personal picks, points and reminder summary. |
+| `GET /api/meta` | — | AI provider, storage engine, hub kind, simulator leader, push public key, buckets and scoring. |
+| `POST /api/push/subscribe` `{ endpoint, keys: { p256dh, auth }, matchIds: string[] }` | fan/admin | `201 { ok: true }`. Saves or updates this browser's push subscription and the matches it follows. An unknown `matchId` returns `400`; missing VAPID keys return `503 PUSH_NOT_CONFIGURED`. |
+| `DELETE /api/push/subscribe` `{ endpoint }` | fan/admin | `{ ok: true }`. Removes the caller's subscription. |
 
 ### Indexing and shapes
 
@@ -247,6 +271,7 @@ A live ball is published after the database commit. The hub serializes each even
 
 ### M5 — Fan chat
 
+
 - All chat messages are stored in `chat_messages` and broadcast as `{ type: "chat", ... }`.
 - **Moderation:** hard rule patterns block obvious abuse, slurs, threats and insults immediately. If an LLM is configured, subtle cases go to a moderation prompt that must return JSON `{ blocked, reason }`. A blocked message returns **422** `MODERATION_BLOCKED` and is not stored or broadcast. Blocked messages do not consume rate-limit allowance.
 - **Rate limit:** 5 accepted messages per 10 seconds per fan per match. Memory limiter by default; Redis sorted-set sliding window when `REDIS_URL` is set. The 6th accepted message returns **429**, `Retry-After`, and `{ retryAfterMs }`.
@@ -276,6 +301,38 @@ When an innings ends, an instant summary with exactly three data highlights is s
 
 ---
 
+## Feature status (27 December 2026)
+
+| ID | Requirement | Status | Evidence |
+| --- | --- | --- | --- |
+| M1 | Auth and roles (fan/admin enforced on server) | Done | Signup forces `fan`; JWT + DB role reload; `/simulate` 401/403/200 checked by contract tests and `verify:contract` on SQLite and PostgreSQL. |
+| M2 | Live feed, sequenced balls, correct scorecard | Done | `balls` `UNIQUE(match_id, seq)`; legal-ball overs; full two-innings cycle test rebuilds score from stored balls; `db:check` verifies unique seq and snapshot. |
+| M3 | Realtime WebSocket fan-out <= 1 s and reconnect replay | Done | 50-client test in the suite; `verify:fanout` on built server: 50 sockets, spread 4 ms locally; reconnect replay order tested and checked. |
+| M4 | Predictions locked per over, one per fan, 10/3/0 scoring, live leaderboard | Done | Row-locked target check; 409 codes; scoring test; contract check passed on SQLite and PostgreSQL; UI picker. |
+| M5 | Fan chat realtime, 5 per 10 s, AI moderation 422 | Done | 422 abuse + 5x201 + 6th 429 with `Retry-After: 10` verified; rules-first moderation; LLM subtle-abuse path built (needs real key to verify live). |
+| M6 | Grounded AI commentary (non-blocking) and Ask the Match | Done in instant mode; live LLM path built but not yet verified with a real key | Deterministic grounded answers and number guard tested; `verify:llm` currently stops at `No usable LLM key in .env` because local key is a placeholder. |
+| M7 | Responsive UI, loading/empty/error states, keyboard and screen-reader basics | Done | Mobile-first CSS, skip link, focus styles, aria labels/live regions, route states, dark/light theme; route tests pass. |
+| G1 | Redis pub/sub hub across 2 instances + shared chat limiter | Done in code; earlier local two-instance check passed | `LocalHub`/`RedisHub`, Redis Lua limiter, `verify:cluster` script. Not re-run on 27 December (Redis is not installed on this machine); Render Key Value will be live on deploy. |
+| G2 | AI innings summary with 3 highlights | Done | Stored/broadcast on innings end; full-cycle test checks exactly 3 highlights; LLM upgrade guarded. |
+| Bonus | Push wicket alerts, PWA offline scorecard, Voice Ask, 4 live matches, squads/Player of the Match, 28 teams, 97 players, rankings | Done (real browser push and microphone are device/browser dependent) | Server push tests pass; PWA service worker; Web Speech API button when supported; UI routes and APIs tested. |
+
+## AI usage log
+
+**AI in the product**
+
+- Provider adapter: Groq (default model `openai/gpt-oss-20b`), Gemini (`gemini-2.5-flash`), OpenRouter (`meta-llama/llama-3.3-70b-instruct:free`), BytePlus ModelArk and any OpenAI-compatible endpoint. Keys come only from `.env`/host environment. Model calls have a timeout; failures keep the instant fallback.
+- Commentary: every delivery gets deterministic one-line commentary built only from delivery facts. When a key is configured, a background queue asks the LLM for a better line from delivery-only JSON; any number not in the facts rejects the output.
+- Ask the Match: deterministic rules answer common questions from stored data. Outside topics are refused first. Remaining questions get a limited `FACTS JSON` from the database; the system prompt requires the exact refusal sentence if facts are insufficient. A numeric guard rejects any answer containing a number absent from FACTS. `source` is returned as `data`, `llm` or `refusal` and labelled in the UI.
+- Moderation: hard rules block clear abuse/threats/slurs before any LLM call; optional LLM JSON `{blocked, reason}` catches subtle abuse, returning 422 `MODERATION_BLOCKED` without storing or broadcasting. Blocked messages do not count toward the rate limit.
+- Innings summary: instant three-highlight data summary; optional LLM upgrade must pass length and numeric guards.
+- Live key verification is pending: local `.env` has only a placeholder (`your_key`), so `npm run verify:llm` reports `No usable LLM key in .env.` and instant grounded mode is what the automated tests exercise. Record the `verify:llm` output here after setting a real key.
+
+**AI used while building this project**
+
+- An AI coding assistant (Freebuff / Buffy) was used for code generation, refactoring, code audits, tests and documentation, working under the developer's decisions and review. All changes were checked locally with typecheck, 66 tests on SQLite and PostgreSQL, build, contract/fan-out/database scripts and browser preview. No secrets were shared: `.env` values were not printed and the assistant was not given provider keys.
+
+---
+
 ## Scale-out with Redis (G1)
 
 The hub has two implementations behind `EventHub`: `LocalHub` and `RedisHub`. With `REDIS_URL`, every node subscribes to `krikbuzz:match:<matchId>`. A publish from the simulator node reaches every node, and each node writes once to each of its own sockets.
@@ -294,20 +351,39 @@ DATABASE_URL=postgresql://krikbuzz:PASSWORD@127.0.0.1:5432/krikbuzz \
 
 Put a load balancer in front of `:4000` and `:4001`. Both nodes read and write the same PostgreSQL tables. A WebSocket client can reconnect to either node: `since` replay comes from PostgreSQL and the Redis hub carries live events to both nodes. The chat limit uses the same Redis connection via a Lua sliding-window script. If Redis is unreachable at startup, the server logs a warning and falls back to the local hub. If Redis calls fail later, the rate limiter falls back to its local window.
 
-Redis was not running in the development environment, so the local hub path is what the automated tests exercise. The Redis code is optional and isolated in `src/server/hub.ts` and `src/server/rateLimit.ts`.
-
 In the simulator, only the node with `SIMULATOR_ENABLED=true` creates cycles and deliveries. Follower nodes read `match_state` for the scorecard and prediction target. If an admin calls `/simulate` on a follower, it returns `409 SIMULATOR_REMOTE`. The SQLite fallback is single-node only; do not share its file between two machines.
 
-> Redis was not running in the development environment, so the local hub path is what the automated tests exercise. The Redis code is optional and isolated in `src/server/hub.ts` and `src/server/rateLimit.ts`.
+### Redis on Windows (local)
+
+Redis has no official Windows build. Two easy options:
+
+1. **Portable zip (no install, no admin):** download `Redis-x64-5.0.14.1.zip` from the [tporadowski/redis releases](https://github.com/tporadowski/redis/releases/tag/v5.0.14.1), unzip it, then double-click or run `redis-server.exe` in that folder. Test with `redis-cli.exe ping` (it must reply `PONG`).
+2. **Memurai Developer:** `winget install Memurai.MemuraiDeveloper` installs a Redis-compatible Windows service. It needs administrator rights.
+
+Then set `REDIS_URL=redis://127.0.0.1:6379` in `.env` and start two instances (commands above, or with `npm run dev:api` and a different `PORT`).
+
+**Verified locally** with a portable Redis 5.0.14 on `127.0.0.1:6379` and two built app instances (ports 4100 and 4101) sharing a temporary PostgreSQL 19 database on port 55432. `npm run verify:cluster -- http://127.0.0.1:4100 http://127.0.0.1:4101` passed:
+
+- both instances report `storage: postgres`, `hub: redis`, and exactly one is the simulator leader;
+- a ball delivered on the leader reached WebSockets on both instances;
+- the follower rejected `/simulate` with `409 SIMULATOR_REMOTE`;
+- five chat messages accepted alternately across both instances, the sixth got `429` with `Retry-After: 10`, and chat reached both instances;
+- reconnect replay on the follower returned the missed ball in order.
 
 ---
 
 ## Bonus features
 
+- **Four live matches in three formats** — the server simulates four matches at the same time: `demo` (Krikbuzz T10, 10 overs), `eng-sa` and `sl-wi` (Krikbuzz T20, 20 overs) and `pak-nz` (Krikbuzz ODI, 50 overs). Scheduled fixtures add Krikbuzz Test and ODI matches. A match strip under the header switches the whole match centre: scorecard, ball feed, chat, predictions, leaderboard and Ask. The URL carries `?match=<id>`, so a shared link opens the same match. Each simulator keeps its own state, sequence and push alerts. The bar refreshes every 15 seconds; the open match stays live over its WebSocket.
+- **Playing XI and Player of the Match** — A live match has a **Squads** tab with both playing XIs: portrait, name, role and (C) or (WK) marks. Upcoming fixtures and completed results have a **Probable XI** or **Playing XI** expandable list in the schedule, series, team and recent pages. A completed result shows the **Player of the Match** on the result card and result detail page. The best performer is picked from the stored scorecard: runs plus 25 points per wicket, with the winning team preferred. The eight demo teams have curated 11-player XIs with local illustrated portraits, so no external image host is needed.
+- **Teams** — Teams page in the header. Lists men's Test teams, Associate teams and women's teams, with a search box. A team page has Overview, Schedule, Results, Squad & staff and Stats tabs. Overview shows team facts, live matches, next fixtures, completed results and squad highlights. The Squad & staff tab shows the full squad in three groups like a match info page: Playing XI with (C) and (WK) marks, Bench, and Support Staff (head coach plus assistant, batting, bowling and fielding coaches, physio, trainer, analyst and manager). Every player and staff member has a local illustrated avatar. Players with a profile open the full player page. Stats shows Most runs and Most wickets tables by format. Team data is a curated demo snapshot with sample squads, support staff and career tables.
+- **ICC rankings and player profiles** — Rankings and Players pages in the header. Switch men/women, batting/bowling/all-rounder and the format. Search the 97 players by name, team or role. Every player from the eight demo playing XIs has a full profile with portrait, bio, recent form and career summaries, so every player listed in a match squad or the eight team pages opens a profile. Ranked players also show their ICC current and best rank. The data is a curated competition snapshot, not a live ICC feed. Portraits are local Krikbuzz illustrations, so the app needs no external image host.
+- **Choose which matches alert you** — the header bell follows or unfollows the match that is open. The server stores the chosen match ids on the push subscription and sends a wicket notification only to fans who follow that match. The notification opens the right match.
+- **Light and dark theme** — a header toggle switches theme, the choice is saved in `localStorage`, and an inline boot script applies it before first paint. Inter Variable is bundled offline for consistent typography, with tabular numbers for scores and stats.
 - **G1** — Redis pub/sub hub + shared Redis rate limiter, described above.
 - **G2** — AI innings summary with three highlights, stored and broadcast when an innings ends. Covered by an automated full-cycle test in instant mode.
 - **PWA / offline scorecard** — `public/manifest.webmanifest` and `public/sw.js` cache the app shell, hashed JS/CSS and API responses. The app also stores the last scorecard in `localStorage`. On a failed initial fetch it shows the saved scorecard with an offline banner; a WebSocket reconnect replays missed balls.
-- **Wicket alerts** — bell button requests browser notification permission. When the app is open, each wicket produces a browser notification through the service worker. This is **not** a background Web Push server; true push needs VAPID keys, a subscription table and a server sender.
+- **Wicket alerts (real Web Push)** — the bell button creates a browser push subscription and saves it in the `push_subscriptions` table through `POST /api/push/subscribe` (login required), together with the matches this browser follows. When a wicket falls in one of those matches, the server sends a Web Push notification through `web-push` with VAPID keys, so it arrives even when the tab is closed or in the background. The service worker shows it and opens or navigates to that match on click. Subscriptions that the browser revoked (`404`/`410`) are deleted automatically. Keys go in `.env` (`npm run push:keys` generates a pair; no developer account is needed). If keys are missing, the button shows “Push notifications are not set up on this server yet.”
 - **Voice Ask** — microphone button uses the Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) where the browser supports it. The transcript fills the question box, then you send it. Unsupported browsers simply do not show the button.
 
 ---
@@ -321,7 +397,7 @@ Ordered by when it hurts:
 3. **WebSocket node capacity.** Each socket costs file descriptor, memory and TLS state. Run many stateless WS nodes behind a load balancer (sticky sessions are not required because `since` makes reconnect work on any node). Our 2 MB slow-consumer cutoff protects memory. Use multiple Redis channels/shards for very hot matches or a stream/queue so one channel does not bottleneck a single Redis connection.
 4. **Broadcast serialization and network egress.** The hub already serializes each event once per node. Past that, fan-out becomes a network problem: compress text at the proxy, use regional edges or a managed realtime service, and shard one match across several channels consumed by groups of nodes.
 5. **LLM latency and cost.** Commentary is one queued call per ball, not per fan. At high traffic, sample LLM commentary (for example wickets, boundaries and end of over), cache player-safe prompts, and keep instant commentary for the rest. Chat moderation is per message and should stay on fast rules first; add a small local classifier before an LLM.
-6. **Simulator single-writer and readiness.** There is one simulator. For multi-host deployments, replace the env flag with a Redis leader lease (SET NX PX with renewal) or run the simulator as its own service. The simulator serializes deliveries inside one process. Persisting the complete simulator state would also allow resuming an innings after a crash instead of starting a new cycle.
+6. **Simulator single-writer and readiness.** Each process runs one simulator per match. For multi-host deployments, replace the env flag with a Redis leader lease (SET NX PX with renewal) or run the simulators as their own service; otherwise every instance would deliver duplicate balls. Each simulator serializes deliveries inside one process. Persisting the complete simulator state would also allow resuming an innings after a crash instead of starting a new cycle.
 7. **Cold reconnect storms.** After a network blip, thousands of sockets reconnect with old `since` values. Replay queries and large send bursts are the spike. Cache recent balls per match in memory/Redis, cap replay batch size with pagination if needed, and rate-limit new upgrades at the edge.
 
 ---
@@ -329,25 +405,49 @@ Ordered by when it hurts:
 ## Tests
 
 ```bash
-npm test          # 25 tests, 3 files (SQLite fallback)
+npm test          # 66 tests, 13 files (SQLite fallback)
 npm run typecheck # server + web TypeScript
 npm run build     # Vite web build + tsup server build
 
 # Same contract suite against PostgreSQL. Each test file gets a temporary schema.
 TEST_DATABASE_URL=postgresql://krikbuzz:PASSWORD@127.0.0.1:5432/krikbuzz_test npm test
+
+# Extra checks
+npm run verify:contract -- http://127.0.0.1:4100          # every contract endpoint + WS + moderation + Ask
+npm run db:check                                          # row counts and data invariants (SQLite or PostgreSQL)
+npm run verify:fanout -- https://YOUR-APP.onrender.com   # 50 WebSockets, next ball, <1 s
+npm run verify:llm                                        # live LLM features (needs a real key)
+ADMIN_EMAIL=... ADMIN_PASSWORD=... npm run verify:cluster -- http://127.0.0.1:4100 http://127.0.0.1:4101
 ```
+
+See [VERIFY.md](VERIFY.md) for raw `curl` steps, WebSocket DevTools steps, database SQL queries and deploy checks.
 
 Coverage:
 
-- `tests/api.test.ts` — health contract, signup/login, role enforcement, admin-only simulate, balls `since`, **50 WebSocket clients receive a ball within 1 second**, reconnect replay order before live, prediction lock/duplicate/scoring/leaderboard, chat 422 moderation + broadcast + 429 rate limit, Ask the Match grounded top scorer, player totals, over totals and refusal.
+- `tests/api.test.ts` — health contract, signup/login, role enforcement, admin-only simulate, balls `since`, **50 WebSocket clients receive a ball within 1 second**, reconnect replay order before live, prediction lock/duplicate/scoring/leaderboard, chat 422 moderation + broadcast + 429 rate limit, push subscription save/update/delete + wicket notifier call, Ask the Match grounded top scorer, player totals, over totals and refusal.
 - `tests/scoring.test.ts` — bucket boundaries, 10/3/0 points, overs from legal balls, run rate, prediction windows, result calculation, instant commentary, and the AI number guard that rejects invented numbers.
 - `tests/match-cycle.test.ts` — simulates a full two-innings match: increasing `seq`, every commentary non-empty, each ball’s `scoreAfter` matches a rebuild from deliveries (runs, wickets, legal balls, overs string, run rate), match finishes with a result, summary has three highlights, next cycle starts with the next sequence number.
+- `tests/depth-api.test.ts` — scorecard, result detail, AI preview/recap number guard, global leaderboard and My Krikbuzz summary.
+- `tests/rankings.test.ts` — men Test and women ODI top seven, filters and validation, player search, full profile, 404, local avatar files and format variety (T10/T20/ODI/Test).
+- `tests/routes.test.ts` — every UI route, old `?match=` links, trailing slashes, id decoding and route/path round-trips.
+- `tests/squads.test.ts` — playing XIs, captain/keeper marks, unknown match 404 and Player of the Match from a stored scorecard.
+- `tests/squad-profiles.test.ts` — every playing XI player has a profile and local portrait file.
+- `tests/teams.test.ts` — team directory, search, team page data, squad/staff sections and 404.
+- `tests/llm-config.test.ts` — template/missing keys keep instant grounded mode; real-looking keys enable the provider.
+- `tests/reminders.test.ts` and `tests/alerts.test.ts` — fixture reminder window and followed-match parsing.
 
 `tests/helpers.ts` starts each suite on SQLite by default, or on PostgreSQL with an isolated schema when `TEST_DATABASE_URL` is set. Both backends run the same tests.
 
-Observed on this machine: SQLite 25/25 in about 2.4 s; PostgreSQL 19.0 25/25 in about 6.8 s. The built UI was also loaded against PostgreSQL at 1280 px and 390 px with no horizontal overflow and a clean console.
+**Observed on 27 December 2026 (this machine):**
 
-Not exercised automatically: real LLM provider calls (no key), Redis hub (no Redis server in this environment), and actual microphone capture.
+- SQLite: `Test Files 13 passed (13)`, `Tests 66 passed (66)` in 3.50 s.
+- PostgreSQL (`krikbuzz_test`, temporary schema per file): `Test Files 13 passed (13)`, `Tests 66 passed (66)` in 5.67 s.
+- `npm run typecheck` and `npm run build` passed (web hashes `index-CzG08Y5b.css`, `index-CCEyi9qv.js`; server `dist/server/index.js`).
+- Built production server on fresh SQLite (port 4100) and fresh PostgreSQL schema (port 4102): `npm run verify:contract` PASSED all checks on both; `npm run db:check` PASSED on both.
+- 50-client fan-out on the built server: `PASS ball seq 17 reached all 50 sockets. Fan-out spread: 4 ms (limit 1000 ms).`
+- `npm run verify:llm`: exit 1, `FAIL provider configured: No usable LLM key in .env.` (local Groq key is still the placeholder `your_key`).
+
+Not exercised automatically: real LLM provider calls (no real key in `.env`), delivery of a Web Push to a real browser push service (needs HTTPS or localhost and a browser subscription), actual microphone capture, and a fresh Redis run on 27 December (Redis is not installed on this machine; the earlier Redis two-instance check is documented below).
 
 ---
 
@@ -356,12 +456,17 @@ Not exercised automatically: real LLM provider calls (no key), Redis hub (no Red
 ```text
 src/
   shared/
-    types.ts          API and WebSocket types
+    types.ts          API and WebSocket types, players and rankings
     scoring.ts        runsBucket, predictionPoints, overs maths
   server/
     index.ts          process entry, shutdown
     app.ts            Express app, routes, wiring
+    cricketData.ts    curated player profiles, rankings, form and career data
+    content.ts        grounded AI previews and recaps
+    scorecard.ts      scorecard builder
+    reminders.ts      fixture reminder window
     env.ts            env config + LLM provider selection
+    push.ts           Web Push sender (VAPID) for wicket alerts
     storage.ts        shared async DataStore interface + store factory
     db.ts             SQLite schema and Store
     pgDb.ts           PostgreSQL schema, PgStore, row-lock transactions
@@ -374,6 +479,12 @@ src/
     ai.ts             facts, direct answers, grounding guard, moderation, summary
     http.ts           error handling helpers
     demo.ts           demo teams and match seed
+    squadsData.ts     match squads built from the team XIs and profiles
+    teamXi.ts         playing XIs for the eight demo teams
+    squadProfiles.ts  sample profiles for every playing XI player
+    squadSeeds.ts     extra squad and bench names for every team
+    staffData.ts      support staff and head coach per team
+    playerOfTheMatch.ts  best performer from a stored scorecard
   web/
     App.tsx           state, WebSocket reconnect, offline cache, layout
     api.ts            typed fetch wrapper
@@ -386,9 +497,21 @@ src/
     AskMatch.tsx      grounded Q&A + voice input
     AuthModal.tsx     login/signup dialog
     Header.tsx, MobileNav.tsx, icons.tsx, utils.ts, styles.css
+    RankingsPage.tsx  men/women rankings by category and format
+    PlayersPage.tsx   player search and list
+    TeamsPage.tsx     team directory: Test, Associate and women's teams
+    TeamPage.tsx      team tabs: overview, schedule, results, squad, stats
+    PlayerProfilePage.tsx  bio, rankings, form and career tables
+    MatchSquads.tsx   playing XI board and match squads tab
+    router.ts         small client-side router
 public/
-  manifest.webmanifest, sw.js, icon.svg
+  manifest.webmanifest, sw.js, icon.svg, players/*.svg
 tests/                contract, scoring and full-cycle tests, DB test helper
+scripts/              PostgreSQL setup, contract/db/fan-out/cluster verify, LLM verify
+render.yaml           Render Blueprint (free web + free Key Value; external Neon DATABASE_URL)
+ARCHITECTURE.md       diagram, data model, replay flow, trade-offs, 100k-fan analysis
+VERIFY.md             manual API, WebSocket, database, fan-out and deploy checks
+DEPLOY.md             public HTTPS deploy steps, accounts, keys and uptime notes
 .vscode/              launch compound and tasks for API + web
 ```
 
@@ -398,12 +521,23 @@ Open the project folder in VS Code. The **Run and Debug** panel has a `Krikbuzz 
 
 ---
 
+## Deployment
+
+See [DEPLOY.md](DEPLOY.md) for the exact steps, accounts and keys. Recommended free setup: Render free web service + Render free Key Value (Redis-compatible) + **Neon free PostgreSQL** (`DATABASE_URL`). Render's free PostgreSQL expires 30 days after creation, so the blueprint intentionally does not create one: a free database created on 27 December would expire before the 31 January cutoff. Neon free has no time limit, suspends compute after 5 minutes idle and resumes on the next query. Render free web sleeps after 15 minutes with no traffic (~1 minute wake); add an external uptime ping every 5–10 minutes if you want it always warm (December 5 days = ~120 h, January = 744 h, within the 750 h/month free allowance for one service), or upgrade the web service to Starter ($7/mo). The full deploy checklist, uptime notes and a suggested 3-line submission description are in DEPLOY.md.
+
+---
+
 ## Known limits (honest notes)
 
-- Demo match has 10 overs per side, 11 players, 5 bowlers; it is a simulator, not a real cricket feed.
+- The four live demo matches use three formats: T10 (10 overs), T20 (20 overs) and ODI (50 overs). Scheduled fixtures add Test. All are 11-a-side simulators, not a real cricket feed. They use curated real player names from the eight demo teams. Playing XIs, roles, captains and keeper marks are sample data from the curated demo snapshot.
+- Playing XI portraits are local Krikbuzz illustrations, not real photographs. The app needs no external image host.
+- Team facts, squads and team career tables are a **curated demo snapshot** (28 teams). Captains, coaches and sample squad names are plausible sample data. Every squad member and staff member has a local illustrated avatar; players with a full profile also have profile pages. Women's team pages list men's demo fixtures only, so their Schedule and Results tabs show an empty note.
+- Rankings, player form and career numbers are a **curated demo snapshot** (97 players). Some values come from the ICC tables in the reference screenshots; the rest are plausible sample data. The first 20 profiles are hand-written with ICC ranking entries. The other 77 profiles cover the rest of the eight demo playing XIs: their bio, form and career numbers are generated sample data and they do not appear in the ICC ranking tables. The portraits are local illustrations, not real photographs. The app labels the data as a demo snapshot on the pages.
+- Team pages show a Playing XI (11 players) and a bench for every team. For the eight demo teams the XI comes from the curated match XI and the captain and keeper marks match the match squads. For the other teams the XI is the first 11 squad members in role order. Bench names and non-XI squad names are sample names without a full player profile; all of them have local illustrated avatars.
+- Support staff are a curated demo snapshot. Head coaches match the team profile. The eight main teams mix well-known staff names; other teams use deterministic sample names. Staff avatars are local illustrations, not photographs.
 - On server restart the simulator starts a **new cycle** with the next `seq`; old balls and results remain stored, and replay stays valid. It does not resume the exact striker/bowler state of the interrupted cycle.
-- The `wicket alerts` are local browser notifications while the app is running, not server-sent background push.
-- The LLM upgrade paths for commentary, moderation, summary and open-ended Ask are wired and guarded (including a number guard for commentary and summary), but were not called against a live provider here because no API key was set. Instant grounded mode is what the automated tests verify.
-- PostgreSQL was verified against a temporary local PostgreSQL 19.0 instance. To use your own service, set `DATABASE_URL` in `.env` (see [Use PostgreSQL](#use-postgresql-recommended-for-production)). SQLite remains the default for zero-setup runs.
-- Redis pub/sub and the Redis limiter are implemented behind env config but were not exercised here because Redis was not installed.
+- Web Push wicket alerts are implemented and tested on the server (subscription storage, auth, wicket notifier call). A real browser notification was not observed here; test it in the production build over HTTPS or localhost after granting notification permission.
+- The LLM upgrade paths for commentary, moderation, summary and open-ended Ask are wired and guarded (including a number guard for commentary and summary), but were not called against a live provider here because the `.env` key is still the placeholder `your_key`. On 27 December 2026 `npm run verify:llm` exited 1 with `FAIL provider configured: No usable LLM key in .env.` and the server logged `AI provider : instant grounded mode (no LLM key set)`. Put a real key in `.env` (or only in Render) and run `npm run verify:llm`; update the AI usage log with the result. Instant grounded mode is what the automated tests verify.
+- PostgreSQL was verified on 27 December 2026 against the local PostgreSQL service on port 5432: the full 66-test suite passed to `krikbuzz_test` (5.67 s) and a built server on a fresh temporary schema passed `verify:contract` and `db:check`. Your own PostgreSQL service needs its role password synced to `.env`; run `npm run db:setup` (see [Use PostgreSQL](#use-postgresql-recommended-for-production)). SQLite remains the default for zero-setup runs.
+- Redis pub/sub and the Redis limiter were verified earlier with two local instances using a portable Redis 5.0.14 and a temporary PostgreSQL database (see [Scale-out with Redis](#scale-out-with-redis-g1)). They were not re-run on 27 December because Redis is not installed on this machine. Render Key Value is wired in `render.yaml` but was not deployed here yet.
 - Offline support is a progressive enhancement. Best results in Chromium; the service worker is registered in production builds only.

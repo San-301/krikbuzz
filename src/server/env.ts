@@ -27,6 +27,7 @@ export interface AppConfig {
   simulatorEnabled: boolean;
   redisUrl: string | null;
   llm: LLMConfig;
+  push: { publicKey: string; privateKey: string; subject: string };
 }
 
 function selectedLLM(env: NodeJS.ProcessEnv): LLMConfig {
@@ -47,7 +48,7 @@ function selectedLLM(env: NodeJS.ProcessEnv): LLMConfig {
         provider: 'groq',
         apiKey: env.GROQ_API_KEY || env.LLM_API_KEY || '',
         baseUrl: env.LLM_BASE_URL || 'https://api.groq.com/openai/v1',
-        model: env.LLM_MODEL || 'llama-3.1-8b-instant',
+        model: env.LLM_MODEL || 'openai/gpt-oss-20b',
         timeoutMs,
       };
     case 'gemini':
@@ -108,5 +109,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     simulatorEnabled: env.SIMULATOR_ENABLED !== 'false',
     redisUrl: env.REDIS_URL || null,
     llm: selectedLLM(env),
+    push: {
+      publicKey: (env.VAPID_PUBLIC_KEY || '').trim(),
+      privateKey: (env.VAPID_PRIVATE_KEY || '').trim(),
+      subject: (env.VAPID_SUBJECT || 'mailto:admin@krikbuzz.dev').trim(),
+    },
   };
 }

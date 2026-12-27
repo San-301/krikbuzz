@@ -3,12 +3,29 @@ import type {
   BallEvent,
   Bucket,
   ChatMessage,
+  GlobalLeaderboardEntry,
   LeaderboardResponse,
   MatchSnapshot,
+  MatchSquads,
   MyPredictionsResponse,
+  MySummaryResponse,
+  PlayerGender,
+  PlayerProfile,
+  PlayerSummary,
   PredictionRecord,
   PredictionTarget,
+  RankingCategory,
+  RankingFormat,
+  RankingsResponse,
+  ResultDetailResponse,
+  ResultRecord,
+  ScorecardData,
+  SeriesSummary,
   SummaryRecord,
+  TeamDetail,
+  TeamSummary,
+  UpcomingFixture,
+  UpcomingPreview,
   UserPublic,
 } from '../shared/types';
 
@@ -89,9 +106,18 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 export interface MetaResponse {
   llm: { configured: boolean; provider: string; model: string | null };
   realtime: { transport: string; hub: string };
+  storage: { engine: string };
+  push: { configured: boolean; publicKey: string | null };
   simulator: { tickMs: number; leader: boolean };
   buckets: Bucket[];
   scoring: { exact: number; adjacent: number };
+}
+
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  /** Matches this browser wants wicket alerts for. */
+  matchIds: string[];
 }
 
 export const api = {
@@ -104,6 +130,33 @@ export const api = {
 
   matches: () => request<{ matches: MatchSnapshot[] }>('/api/matches'),
   match: (id: string) => request<{ match: MatchSnapshot }>(`/api/matches/${encodeURIComponent(id)}`),
+  matchSquads: (id: string) => request<{ squads: MatchSquads | null }>(`/api/matches/${encodeURIComponent(id)}/squads`),
+  results: (limit = 20) => request<{ results: ResultRecord[] }>(`/api/results?limit=${limit}`),
+  resultDetail: (matchId: string, cycle: number) =>
+    request<ResultDetailResponse>(`/api/results/${encodeURIComponent(matchId)}/${cycle}`),
+  upcoming: () => request<{ upcoming: UpcomingFixture[] }>('/api/upcoming'),
+  upcomingPreview: (id: string) =>
+    request<UpcomingPreview>(`/api/upcoming/${encodeURIComponent(id)}/preview`),
+  series: () => request<{ series: SeriesSummary[] }>('/api/series'),
+  rankings: (params: { gender: PlayerGender; format: RankingFormat; category: RankingCategory }) =>
+    request<RankingsResponse>(
+      `/api/rankings?gender=${params.gender}&format=${encodeURIComponent(params.format)}&category=${params.category}`,
+    ),
+  players: (q = '') =>
+    request<{ players: PlayerSummary[] }>(`/api/players${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+  player: (id: string) =>
+    request<{ player: PlayerProfile }>(`/api/players/${encodeURIComponent(id)}`),
+  teams: (q = '') =>
+    request<{ teams: TeamSummary[] }>(`/api/teams${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+  team: (id: string) =>
+    request<{ team: TeamDetail }>(`/api/teams/${encodeURIComponent(id)}`),
+  scorecard: (id: string) =>
+    request<{ scorecard: ScorecardData }>(`/api/matches/${encodeURIComponent(id)}/scorecard`),
+  globalLeaderboard: () =>
+    request<{ leaderboard: GlobalLeaderboardEntry[] }>('/api/leaderboard/global'),
+  mySummary: (token: string) =>
+    request<MySummaryResponse>('/api/me/summary', { token }),
+
   ballsSince: (id: string, since: number) =>
     request<{ balls: BallEvent[] }>(`/api/matches/${encodeURIComponent(id)}/balls?since=${since}`),
 
@@ -135,4 +188,15 @@ export const api = {
 
   latestSummary: (id: string) =>
     request<{ summary: SummaryRecord | null }>(`/api/matches/${encodeURIComponent(id)}/summary/latest`),
+
+  simulate: (id: string, token: string, action: 'ball' | 'start' | 'stop') =>
+    request<{ ok: true; action?: string; auto?: boolean; match?: MatchSnapshot | null }>(
+      `/api/matches/${encodeURIComponent(id)}/simulate`,
+      { method: 'POST', token, body: { action } },
+    ),
+
+  pushSubscribe: (token: string, subscription: PushSubscriptionInput) =>
+    request<{ ok: true }>('/api/push/subscribe', { method: 'POST', token, body: subscription }),
+  pushUnsubscribe: (token: string, endpoint: string) =>
+    request<{ ok: true }>('/api/push/subscribe', { method: 'DELETE', token, body: { endpoint } }),
 };

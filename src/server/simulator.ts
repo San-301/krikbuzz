@@ -77,6 +77,22 @@ interface ComputedDelivery {
   result: { cycle: number; result: MatchResult } | null;
 }
 
+/** Small deterministic RNG so a match opens in the same warm-up state after each restart. */
+function makeWarmupRng(seedText: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seedText.length; i += 1) {
+    h ^= seedText.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return () => {
+    h = (h + 0x6d2b79f5) | 0;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function shortExtra(extra: string | null): string {
   if (extra === 'wide') return 'wd';
   if (extra === 'no-ball') return 'nb';
@@ -236,22 +252,31 @@ export class MatchSimulator {
   private readonly maxBowlerOvers: number;
   private lastSnapshot: MatchSnapshot | null = null;
   private deliveryChain: Promise<void> = Promise.resolve();
+  private readonly onWicket: ((ball: BallEvent) => void) | undefined;
 
   constructor(
     private readonly store: DataStore,
     private readonly hub: EventHub,
     private readonly ai: AIService,
-    options: { match: DemoMatchSeed; tickMs: number; leader: boolean; auto: boolean; rng?: () => number },
+    options: {
+      match: DemoMatchSeed;
+      tickMs: number;
+      leader: boolean;
+      auto: boolean;
+      rng?: () => number;
+      onWicket?: (ball: BallEvent) => void;
+    },
   ) {
     this.match = options.match;
     this.tickMs = options.tickMs;
     this.leader = options.leader;
     this.auto = options.auto;
     this.rng = options.rng || Math.random;
+    this.onWicket = options.onWicket;
     this.maxBowlerOvers = Math.max(1, Math.ceil(this.match.maxOvers / BOWLER_COUNT));
   }
 
-  private readonly rng: () => number;
+  private rng: () => number;
 
   get isLeader(): boolean {
     return this.leader;
@@ -307,8 +332,37 @@ export class MatchSimulator {
     if (!this.leader) return;
     const cycle = (await this.store.getMaxCycle(this.match.id)) + 1;
     await this.store.createCycle(this.match.id, cycle, new Date().toISOString());
-    this.state = this.makeInningsState(cycle, await this.store.getMaxSeq(this.match.id), 1, null);
+    const baseSeq = await this.store.getMaxSeq(this.match.id);
+    const fresh = this.makeInningsState(cycle, baseSeq, 1, null);
+    this.state = await this.warmUp(fresh, this.match.startBalls ?? 0);
     await this.persistSnapshot(this.state);
+  }
+
+  /**
+   * Plays the opening deliveries of a match privately at startup. Every match seed can use a
+   * different count, so the match list shows a spread of stages (early overs, chase, and so on).
+   * The balls are stored so the feed and replay stay complete. No live event or push is sent.
+   */
+  private async warmUp(fresh: SimState, balls: number): Promise<SimState> {
+    if (balls <= 0) return fresh;
+    const saved = this.rng;
+    this.rng = makeWarmupRng(`${this.match.id}:${balls}`);
+    try {
+      let state = fresh;
+      const played: NewBall[] = [];
+      for (let i = 0; i < balls; i += 1) {
+        const computed = this.computeDelivery(state, state.lastSeq + 1);
+        played.push(computed.ball);
+        state = computed.nextState;
+        if (state.phase === 'finished') return fresh;
+      }
+      await this.store.transaction(async (tx) => {
+        for (const ball of played) await tx.insertBall(ball);
+      });
+      return state;
+    } finally {
+      this.rng = saved;
+    }
   }
 
   start(): void {
@@ -564,6 +618,14 @@ export class MatchSimulator {
 
     // Live feed first. Everything else is secondary and never delays the ball.
     this.hub.publish(ball);
+
+    if (ball.isWicket) {
+      try {
+        this.onWicket?.(ball);
+      } catch (err) {
+        console.warn('[push] wicket notify failed:', err instanceof Error ? err.message : err);
+      }
+    }
 
     if (scored > 0 && computed.scoreMeta) {
       this.hub.publish({
