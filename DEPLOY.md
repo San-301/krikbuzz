@@ -63,7 +63,7 @@ If Git asks for credentials, sign in in the browser pop-up or use a GitHub Perso
    - `ADMIN_PASSWORD` -> your strong admin password
    - `GROQ_API_KEY` -> your Groq key
    - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:your-email@example.com`)
-4. Click **Apply**. Wait for build (`npm ci && npm run build`) and deploy; Render checks `GET /api/health` -> `{"status":"ok"}`.
+4. Click **Apply**. Wait for build (`npm ci --include=dev && npm run build`) and deploy; Render checks `GET /api/health` -> `{"status":"ok"}`. The build command keeps dev dependencies: `NODE_ENV=production` is set on the service, and without `--include=dev` npm skips Vite and the build fails with `vite: not found`.
 5. Copy the service URL: `https://krikbuzz-live-xxxx.onrender.com` (visible at top of the service page; WebSocket URL is automatically `wss://.../ws`).
 
 If Render Blueprint rejects `plan: free` for a service type, remove the `plan:` line for that service and pick the lowest/free plan in the dashboard when prompted.
