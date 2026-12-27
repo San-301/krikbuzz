@@ -360,6 +360,7 @@ export class PgStore implements DataStore {
         is_wicket, wicket_type, dismissed_batter, batter, non_striker, bowler,
         score_runs, score_wickets, legal_balls, commentary, commentary_source, created_at
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      ON CONFLICT (match_id, seq) DO NOTHING
       RETURNING *`,
       [
         ball.matchId,
@@ -387,7 +388,13 @@ export class PgStore implements DataStore {
         ball.createdAt,
       ],
     );
-    return ballFromRow(rows[0]);
+    if (rows.length > 0) return ballFromRow(rows[0]);
+    // Conflict on (match_id, seq): return the ball already stored for that sequence.
+    const existing = await this.query<BallRow>(
+      'SELECT * FROM balls WHERE match_id = $1 AND seq = $2',
+      [ball.matchId, ball.seq],
+    );
+    return ballFromRow(existing[0]);
   }
 
   async getBallsSince(matchId: string, since: number): Promise<BallEvent[]> {

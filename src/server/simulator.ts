@@ -351,13 +351,27 @@ export class MatchSimulator {
       let state = fresh;
       const played: NewBall[] = [];
       for (let i = 0; i < balls; i += 1) {
+        if (state.phase === 'finished') break;
         const computed = this.computeDelivery(state, state.lastSeq + 1);
         played.push(computed.ball);
         state = computed.nextState;
-        if (state.phase === 'finished') return fresh;
+        if (state.phase === 'finished') {
+          // Match finished during warm-up: discard these deliveries, as before.
+          played.length = 0;
+          break;
+        }
       }
+      if (played.length === 0) return fresh;
+      // Allocate sequence numbers inside the transaction so a concurrent instance
+      // (for example during a rolling deploy) cannot make us reuse a stale number.
       await this.store.transaction(async (tx) => {
-        for (const ball of played) await tx.insertBall(ball);
+        let lastSeq = await tx.getMaxSeq(this.match.id);
+        for (const ball of played) {
+          lastSeq += 1;
+          ball.seq = lastSeq;
+          await tx.insertBall(ball);
+        }
+        state.lastSeq = lastSeq;
       });
       return state;
     } finally {

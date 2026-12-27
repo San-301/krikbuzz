@@ -506,12 +506,13 @@ export class Store implements DataStore {
   // ---------- Balls ----------
 
   insertBall(ball: NewBall): BallEvent {
-    const result = this.db.prepare(
+    this.db.prepare(
       `INSERT INTO balls (
         match_id, cycle, seq, innings, over_no, ball, legal, runs, bat_runs, extra_runs, extra,
         is_wicket, wicket_type, dismissed_batter, batter, non_striker, bowler,
         score_runs, score_wickets, legal_balls, commentary, commentary_source, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(match_id, seq) DO NOTHING`,
     ).run(
       ball.matchId,
       ball.cycle,
@@ -537,7 +538,7 @@ export class Store implements DataStore {
       ball.commentarySource,
       ball.createdAt,
     );
-    const row = this.db.prepare('SELECT * FROM balls WHERE id = ?').get(Number(result.lastInsertRowid)) as BallRow;
+    const row = this.db.prepare('SELECT * FROM balls WHERE match_id = ? AND seq = ?').get(ball.matchId, ball.seq) as BallRow;
     return ballFromRow(row);
   }
 
