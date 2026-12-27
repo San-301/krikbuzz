@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { AuthResponse } from '../shared/types';
 import { api, ApiError } from './api';
-import { CloseIcon } from './icons';
+import { CloseIcon, EyeIcon, EyeOffIcon } from './icons';
 
 interface AuthModalProps {
   initialMode: 'login' | 'signup';
@@ -14,6 +14,7 @@ export function AuthModal({ initialMode, onClose, onAuth }: AuthModalProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -152,18 +153,29 @@ export function AuthModal({ initialMode, onClose, onAuth }: AuthModalProps) {
           </label>
           <label className="field">
             <span className="field-label">Password</span>
-            <input
-              className="text-input"
-              type="password"
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-              required
-              minLength={mode === 'signup' ? 6 : undefined}
-              maxLength={128}
-              placeholder={mode === 'signup' ? 'At least 6 characters' : 'Your password'}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              aria-describedby={error ? errorId : undefined}
-            />
+            <div className="password-field">
+              <input
+                className="text-input"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                required
+                minLength={mode === 'signup' ? 6 : undefined}
+                maxLength={128}
+                placeholder={mode === 'signup' ? 'At least 6 characters' : 'Your password'}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                aria-describedby={error ? errorId : undefined}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((value) => !value)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOffIcon width={18} height={18} /> : <EyeIcon width={18} height={18} />}
+              </button>
+            </div>
           </label>
 
           {error && (
