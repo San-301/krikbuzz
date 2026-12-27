@@ -218,14 +218,24 @@ It opens 50 secure WebSockets (`wss://`), waits for the next automatic ball, and
 
 ## 6. Live LLM verification
 
-The local `.env` currently has a placeholder Groq key, so the server runs in instant grounded mode. To verify the real LLM paths:
+**Verified on 27 December 2026 with Groq `openai/gpt-oss-20b`:** after adding a real key to local `.env`, `npm run verify:llm` passed all 6 checks:
+
+```text
+Provider: groq / openai/gpt-oss-20b (configured: true)
+PASS  provider call: reply: OK
+PASS  commentary upgrade: seq 1: "Cameron Green bowls the first ball, Rohit Sharma fails to score, 0 runs on ball one."
+PASS  moderation allows normal fan chat: HTTP 201
+PASS  AI moderation blocks subtle abuse with 422: HTTP 422 (harassment)
+PASS  grounded Ask uses LLM: source=llm: India is batting first at Wankhede Stadium...
+PASS  Ask refuses outside knowledge: source=refusal: I can only answer from the stored match data, and that is not in it.
+```
+
+To verify again on a machine or deploy with a key:
 
 1. Create a free Groq key at <https://console.groq.com/keys> and put it in local `.env` as `GROQ_API_KEY=...` (or set it only in Render; do not paste keys into chat or commit them).
-2. Run `npm run verify:llm` locally. Expected 6 PASS lines: provider call, commentary upgrade, moderation blocks subtle abuse with 422, grounded Ask uses LLM, Ask refuses outside knowledge (plus normal chat allowed).
+2. Run `npm run verify:llm` locally. Expected 6 PASS lines: provider call, commentary upgrade, moderation allows normal chat, moderation blocks subtle abuse with 422, grounded Ask uses LLM, Ask refuses outside knowledge.
 3. On the deployed URL, `GET /api/meta` must show `"llm": { "configured": true, "provider": "groq", "model": "openai/gpt-oss-20b" }`, and `verify:contract` will show `llm=groq` in the meta line.
-4. If the provider fails or times out, instant commentary and rules stay active by design; the feed is never blocked.
-
-Without a real key, `npm run verify:llm` exits with `FAIL provider configured: No usable LLM key in .env.` (observed 27 December 2026).
+4. If the provider fails or times out, instant commentary and rules stay active by design; the feed is never blocked. A missing or template key (`your_key`) keeps instant grounded mode, and `npm run verify:llm` then exits with `FAIL provider configured: No usable LLM key in .env.`
 
 ## 7. Deployed link checklist (incognito)
 
